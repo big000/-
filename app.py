@@ -94,7 +94,7 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
   opacity:1!important;
 }
 
-/* 數字輸入框、文字輸入框與下拉選單：鎖定深色底＋純白粗體字（徹底解決黑底黑字問題） */
+/* 數字輸入框、文字輸入框與下拉選單：徹底鎖定深色底＋純白粗體字（修正白底白字問題） */
 .st-key-vote_card [data-baseweb=input],
 .st-key-vote_card [data-baseweb=base-input],
 .st-key-strat_card [data-baseweb=input],
@@ -105,21 +105,39 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
   border:1px solid #584b78!important;
   border-radius:8px!important;
 }
-.st-key-vote_card [data-baseweb=select]>div,
-.st-key-strat_card [data-baseweb=select]>div{
+.st-key-vote_card [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+.st-key-strat_card [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+.st-key-vote_card [data-baseweb="select"] > div,
+.st-key-strat_card [data-baseweb="select"] > div{
   background-color:#282138!important;
   border:1px solid #584b78!important;
+  border-radius:8px!important;
   color:#ffffff!important;
-  font-weight:800!important;
-  font-size:.98rem!important;
 }
-.st-key-vote_card [data-baseweb=select] div,
-.st-key-strat_card [data-baseweb=select] div,
-.st-key-vote_card [data-baseweb=select] span,
-.st-key-strat_card [data-baseweb=select] span{
+.st-key-vote_card [data-baseweb="select"] *,
+.st-key-strat_card [data-baseweb="select"] *{
+  background-color:transparent!important;
   color:#ffffff!important;
   -webkit-text-fill-color:#ffffff!important;
   font-weight:800!important;
+}
+.st-key-vote_card [data-baseweb="select"] svg,
+.st-key-strat_card [data-baseweb="select"] svg{
+  fill:#FFC83D!important;
+}
+div[data-baseweb="popover"] ul[role="listbox"]{
+  background-color:#1e1927!important;
+  border:1px solid #584b78!important;
+}
+div[data-baseweb="popover"] li[role="option"]{
+  background-color:#1e1927!important;
+  color:#ffffff!important;
+  font-weight:700!important;
+}
+div[data-baseweb="popover"] li[role="option"]:hover,
+div[data-baseweb="popover"] li[role="option"][aria-selected="true"]{
+  background-color:#352c4a!important;
+  color:#FFC83D!important;
 }
 .st-key-vote_card input,
 .st-key-strat_card input{
@@ -613,7 +631,6 @@ def twse_margin_day(ymd):
     res = _fetch_margin_and_maint_raw(ymd)
     if res.get("ok"):
         return res
-    # 單日備援：FinMind
     dt = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
     fm = _fetch_finmind_total_margin(dt - timedelta(days=3), dt).get(ymd)
     if fm and fm.get("ok"):
@@ -640,7 +657,6 @@ def _last_15_flows_cached(time_slot_key):
     - 若證交所限流/無回應，自動切換 FinMind 公開 API 備援補齊
     """
     now = datetime.now(TZ)
-    # 盤中 14:45 前證交所尚未公布當日法人資料，直接從前一天開始查
     d = now - timedelta(days=1) if now.time() < dtime(14, 45) else now
 
     out = []
@@ -656,7 +672,6 @@ def _last_15_flows_cached(time_slot_key):
         d = d - timedelta(days=1)
     out = out[::-1]
 
-    # 備援：若證交所遭限流導致資料不足，改由 FinMind 批次補齊
     if len(out) < 10:
         end_d = (now - timedelta(days=1)).date() if now.time() < dtime(14, 45) else now.date()
         start_d = end_d - timedelta(days=38)
@@ -675,7 +690,6 @@ def _last_15_flows_cached(time_slot_key):
     with ThreadPoolExecutor(max_workers=5) as ex:
         margin_results = list(ex.map(lambda item: _fetch_margin_and_maint_raw(item["ymd"]), target_days))
 
-    # 若有任何日期的融資融券未從證交所取得，以 FinMind 批次補齊
     need_fm_margin = any(not (mg and mg.get("ok")) for mg in margin_results)
     fm_margin_map = {}
     if need_fm_margin:
@@ -712,7 +726,6 @@ def _last_15_flows_cached(time_slot_key):
 
 def last_15_flows():
     now = datetime.now(TZ)
-    # 以「日期 + 是否已過 14:45 + 是否已過 20:30」切分快取槽，確保盤後更新能即時刷新
     phase = "pre" if now.time() < dtime(14, 45) else ("after_inst" if now.time() < dtime(20, 30) else "after_margin")
     slot_key = f"{now.strftime('%Y%m%d')}_{phase}"
     res = _last_15_flows_cached(slot_key)
@@ -1943,7 +1956,7 @@ def _assign_topic_cluster(title_txt):
 def _is_noise_news(title_txt):
     return any(re.search(pat, title_txt) for pat in NEWS_NOISE_PATTERNS)
 
-def _score_news_impact(title_txt, base_weight, pub_dt, now_dt, is_paywall):
+def _score_news_impact(title_txt, base_weight, pub_dt, ref_dt, is_paywall):
     score = float(base_weight)
     t_up = title_txt.upper()
     for w in HIGH_IMPACT_WORDS:
@@ -1952,7 +1965,7 @@ def _score_news_impact(title_txt, base_weight, pub_dt, now_dt, is_paywall):
     if re.search(r"\d+(\.\d+)?%|\d{3,4}點|\d+億", title_txt):
         score += 5.0
     if pub_dt is not None:
-        age_hr = max(0.0, (now_dt - pub_dt).total_seconds() / 3600.0)
+        age_hr = max(0.0, (ref_dt - pub_dt).total_seconds() / 3600.0)
         score += max(0.0, 12.0 - age_hr * 0.25)
     if is_paywall:
         score -= 4.0
@@ -1984,19 +1997,22 @@ def _parse_rss_pubdt(pub_str):
         return None
 
 @st.cache_data(ttl=900, show_spinner=False)
-def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
-    """升級版：嚴格時間窗過濾 + 剔除盤中個股雜訊 + 大盤影響力評分 + 相似事件去重"""
-    now_dt = datetime.now(TZ)
-    cutoff_dt = now_dt - timedelta(hours=window_hours)
-    days_param = max(2, math.ceil(window_hours / 24.0) + 1)
+def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
+    """自動鎖定「上一次晨會 08:30 ～ 本次晨會 08:30」區間的新聞"""
+    start_dt = datetime.fromisoformat(start_iso)
+    end_dt = datetime.fromisoformat(end_iso)
+    after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
+    before_str = (end_dt.date() + timedelta(days=1)).strftime("%Y-%m-%d")
+
     raw_candidates = []
     seen_titles = set()
     headers = {"User-Agent": "Mozilla/5.0"}
 
+    # 1. 鉅亨網頭條與美股
     for cat in ("headline", "us_stock"):
         try:
             r_cn = requests.get(
-                f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit=15",
+                f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit=20",
                 headers=headers,
                 timeout=5,
             )
@@ -2009,14 +2025,14 @@ def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
                     if not nid or not title or len(title) < 8 or title in seen_titles or _is_noise_news(title):
                         continue
                     pub_dt = datetime.fromtimestamp(pub_ts, TZ) if pub_ts else None
-                    if pub_dt and pub_dt < cutoff_dt:
+                    if not pub_dt or not (start_dt <= pub_dt <= end_dt):
                         continue
                     cid, cname, cw = _assign_topic_cluster(title)
                     if cid == "general_mkt":
                         continue
                     url = f"https://news.cnyes.com/news/id/{nid}"
-                    pub_str = pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else ""
-                    score = _score_news_impact(title, cw, pub_dt, now_dt, is_paywall=False)
+                    pub_str = pub_dt.strftime("%Y/%m/%d %H:%M")
+                    score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=False)
                     seen_titles.add(title)
                     raw_candidates.append({
                         "source": "鉅亨網", "domain": "cnyes.com", "title": title, "url": url,
@@ -2026,17 +2042,18 @@ def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
         except Exception:
             continue
 
+    # 2. 白名單 Google News RSS（改用 after / before 精準鎖定兩次晨會區間）
     def _fetch_rss_for_source(src):
         out_list = []
         dom, lang = src["domain"], src["lang"]
         if lang == "zh":
             queries = [
-                f"site:{dom} (台股 OR 美股 OR 費半 OR 限空令 OR 禁空令 OR 國安基金 OR 融資 OR 盤前) when:{days_param}d",
-                f"site:{dom} (台積電 OR 輝達 OR 聯準會 OR 外資 OR 關稅 OR VIX OR 通膨) when:{days_param}d",
+                f"site:{dom} (台股 OR 美股 OR 費半 OR 限空令 OR 禁空令 OR 國安基金 OR 融資 OR 盤前) after:{after_str} before:{before_str}",
+                f"site:{dom} (台積電 OR 輝達 OR 聯準會 OR 外資 OR 關稅 OR VIX OR 通膨) after:{after_str} before:{before_str}",
             ]
         else:
             queries = [
-                f"site:{dom} (Taiwan stock OR TSMC OR Philadelphia Semiconductor OR NVIDIA OR Fed OR VIX) when:{days_param}d",
+                f"site:{dom} (Taiwan stock OR TSMC OR Philadelphia Semiconductor OR NVIDIA OR Fed OR VIX) after:{after_str} before:{before_str}",
             ]
         for q_str in queries:
             rss_url = (
@@ -2062,10 +2079,10 @@ def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
                     if any(b in f"{link} {title}".lower() for b in NEWS_BLACKLIST):
                         continue
                     pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
-                    if pub_dt and pub_dt < cutoff_dt:
+                    if pub_dt and not (start_dt <= pub_dt <= end_dt):
                         continue
                     cid, cname, cw = _assign_topic_cluster(title)
-                    score = _score_news_impact(title, cw, pub_dt, now_dt, is_paywall=src["paywall"])
+                    score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=src["paywall"])
                     pub_str = pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else ""
                     cnt += 1
                     out_list.append({
@@ -2088,7 +2105,6 @@ def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
     raw_candidates.sort(key=lambda x: x["score"], reverse=True)
     selected = []
     cluster_counts = {}
-
     for cand in raw_candidates:
         if len(selected) >= max_count:
             break
@@ -2132,7 +2148,7 @@ def build_external_ai_prompt(briefing):
             )
         news_sec = "\n".join(news_lines)
     else:
-        news_sec = "1. （目前時間窗內未擷取到新聞網址）"
+        news_sec = "1. （目前區間內未擷取到新聞網址）"
 
     if mg.get("ok"):
         m_pct = mg.get("margin_chg_pct")
@@ -2389,7 +2405,7 @@ def briefing_page():
     with st.container(key="vote_card"):
         st.markdown(
             "<div class='fl-h'>晨會"
-            "<small>08:30 盤前簡報 & 一鍵問問 AI（自動彙整 10 則高影響力白名單新聞、上市籌碼、隔夜美股與大盤技術面數據）</small></div>",
+            "<small>08:30 盤前簡報 & 一鍵問問 AI（自動彙整兩次晨會區間內 10 則高影響力白名單新聞、上市籌碼、隔夜美股與大盤技術面數據）</small></div>",
             unsafe_allow_html=True,
         )
         with st.spinner("正在載入晨會簡報、證交所官方日線與成交金額、籌碼與高影響力新聞…"):
@@ -2408,15 +2424,21 @@ def briefing_page():
         else:
             st.warning(sched["banner_msg"])
 
-        c1, c2 = st.columns(2)
+        c1, c2 = st.columns([1, 1], vertical_alignment="bottom")
         archive_dates = sched["archive_dates"]
         sel_d = c1.selectbox(
             "📅 選擇晨會交易日",
             archive_dates,
             format_func=lambda d: f"{d:%Y/%m/%d}（週{WD[d.weekday()]}）",
         )
-        default_win_idx = 3 if sel_d.weekday() == 0 else 1
-        win_hr = c2.selectbox("📰 新聞擷取時間窗（小時）", [24, 36, 48, 68, 72], index=default_win_idx)
+
+        # 自動推算「上一次晨會 08:30 ～ 本次晨會 08:30」
+        prev_candidates = [d for d in _index_dates(tw_df) if d < sel_d]
+        prev_d = max(prev_candidates) if prev_candidates else (sel_d - timedelta(days=1))
+        news_start_dt = TZ.localize(datetime.combine(prev_d, dtime(8, 30)))
+        news_end_dt = TZ.localize(datetime.combine(sel_d, dtime(8, 30)))
+        gap_hours = int((news_end_dt - news_start_dt).total_seconds() // 3600)
+        c2.info(f"📰 新聞自動擷取區間：{prev_d:%m/%d} 08:30 ～ {sel_d:%m/%d} 08:30（共 {gap_hours} 小時）")
 
         tw_card = compute_tech_fact_card(tw_df, sel_d, "加權指數 (^TWII)")
         if not tw_card:
@@ -2458,7 +2480,11 @@ def briefing_page():
         margin_info = twse_margin_day(ref_ymd)
         oi_pcr_info = fetch_taifex_oi_and_pcr_for_date(ref_ymd)
         us_info = fetch_overnight_us_market(sel_d)
-        news_list = fetch_and_select_top10_news(win_hr, max_count=MAX_NEWS_COUNT)
+        news_list = fetch_and_select_top10_news(
+            news_start_dt.isoformat(),
+            news_end_dt.isoformat(),
+            max_count=MAX_NEWS_COUNT,
+        )
 
         briefing = {
             "target_d": sel_d,
@@ -2495,7 +2521,7 @@ def briefing_page():
         st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
         st.markdown(f"<div class='fl-h'>三、最新精選白名單財經新聞（共 {len(news_list)} 則）</div>", unsafe_allow_html=True)
         if not news_list:
-            st.info("目前時間窗內未抓取到符合條件的新聞。")
+            st.info("目前區間內未抓取到符合條件的新聞。")
         else:
             for idx, n in enumerate(news_list, 1):
                 pub_txt = f"<span>🕒 {n['pub']}</span>" if n.get("pub") else ""
