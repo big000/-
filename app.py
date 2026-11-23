@@ -54,8 +54,62 @@ NEWS_BLACKLIST = [
 NEWS_NOISE_PATTERNS = [
     r"盤中速報", r"盤中漲跌停", r"營收速報", r"領漲跌產業", r"大宗交易",
     r"股東會", r"除權息", r"除息日", r"申報轉讓", r"公告本公司",
-    r"法說會日期", r"現增", r"可轉債定價", r"注意股", r"處置股",
+    r"現增", r"可轉債定價", r"注意股", r"處置股",
 ]
+
+# 0050（元大台灣50）核心成分股清單（供法說會專區精準比對）
+TW50_CONSTITUENTS = {
+    "2330": ["台積電", "台積"],
+    "2317": ["鴻海"],
+    "2454": ["聯發科"],
+    "2308": ["台達電"],
+    "2382": ["廣達"],
+    "2881": ["富邦金"],
+    "2882": ["國泰金"],
+    "2891": ["中信金"],
+    "2303": ["聯電"],
+    "3711": ["日月光投控", "日月光"],
+    "2412": ["中華電"],
+    "2886": ["兆豐金"],
+    "2884": ["玉山金"],
+    "2885": ["元大金"],
+    "2892": ["第一金"],
+    "2880": ["華南金"],
+    "2883": ["凱基金", "開發金"],
+    "2887": ["台新金"],
+    "2890": ["永豐金"],
+    "5880": ["合庫金"],
+    "1216": ["統一"],
+    "2357": ["華碩"],
+    "2345": ["智邦"],
+    "3231": ["緯創"],
+    "6669": ["緯穎"],
+    "2301": ["光寶科"],
+    "3008": ["大立光"],
+    "3034": ["聯詠"],
+    "2379": ["瑞昱"],
+    "3017": ["奇鋐"],
+    "2327": ["國巨"],
+    "2395": ["研華"],
+    "2383": ["台光電"],
+    "2603": ["長榮"],
+    "2609": ["陽明"],
+    "2615": ["萬海"],
+    "2002": ["中鋼"],
+    "1301": ["台塑"],
+    "1303": ["南亞"],
+    "1326": ["台化"],
+    "6505": ["台塑化"],
+    "2207": ["和泰車"],
+    "2912": ["統一超"],
+    "3045": ["台灣大"],
+    "4904": ["遠傳"],
+    "5871": ["中租-KY", "中租"],
+    "5876": ["上海商銀"],
+    "1101": ["台泥"],
+    "2360": ["致茂"],
+    "3661": ["世芯-KY", "世芯"],
+}
 
 # ───────────────────────── 全域樣式（高對比字體） ─────────────────────────
 st.markdown("""<style>
@@ -224,6 +278,8 @@ div[data-testid=stMetricValue]{color:#fff!important;font-weight:800!important}
 .news-item a:hover{text-decoration:underline;color:#93c5fd}
 .news-meta{font-size:.85rem;color:#cbd5e1;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .badge{background:#312645;color:#FFC83D;padding:2px 8px;border-radius:6px;font-weight:700;font-size:.8rem;border:1px solid rgba(255,200,61,.4)}
+.badge-hot{background:#4a1d2e;color:#ff6b7a;padding:2px 8px;border-radius:6px;font-weight:800;font-size:.8rem;border:1px solid rgba(255,77,90,.55)}
+.badge-ir{background:#1d354a;color:#38bdf8;padding:2px 8px;border-radius:6px;font-weight:800;font-size:.8rem;border:1px solid rgba(56,189,248,.5)}
 </style>""", unsafe_allow_html=True)
 
 # ───────────────────────── 基礎資料與交易日曆模組 ─────────────────────────
@@ -431,7 +487,6 @@ def twse_day(ymd):
         return None
 
 def _fetch_finmind_total_flows(start_d, end_d):
-    """備援：從 FinMind 公開 API 批次取得上市三大法人買賣超（元）"""
     by_ymd = {}
     try:
         r = requests.get(
@@ -469,7 +524,6 @@ def _fetch_finmind_total_flows(start_d, end_d):
     return out
 
 def _fetch_finmind_total_margin(start_d, end_d):
-    """備援：從 FinMind 公開 API 批次取得上市融資融券餘額、增減與變動幅度"""
     by_ymd = {}
     try:
         r = requests.get(
@@ -503,7 +557,6 @@ def _fetch_finmind_total_margin(start_d, end_d):
     return by_ymd
 
 def _fetch_margin_and_maint_raw(ymd):
-    """單日抓取上市融資融券餘額、增減、融資變動幅度(%)與大盤融資維持率（供多執行緒批次呼叫）"""
     headers = {"User-Agent": "Mozilla/5.0"}
     margin_bal = margin_chg = margin_chg_pct = None
     short_bal = short_chg = None
@@ -650,12 +703,6 @@ def twse_margin_day(ymd):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _last_15_flows_cached(time_slot_key):
-    """
-    取得近 15 個已公布交易日之三大法人與近 10 日融資融券水位：
-    - 盤中（14:45 前）自動略過今日未更新日，直接以上一個交易日為最新資料
-    - 14:45 後若當日資料已更新即呈現當日；未更新則自動回退至上一交易日
-    - 若證交所限流/無回應，自動切換 FinMind 公開 API 備援補齊
-    """
     now = datetime.now(TZ)
     d = now - timedelta(days=1) if now.time() < dtime(14, 45) else now
 
@@ -743,7 +790,6 @@ TAIFEX_HEADERS = {
 }
 
 def _fetch_taifex_tx_single_day(ymd):
-    """單日備援：從期交所 futContractsDate 網頁擷取外資臺股期貨未平倉數據"""
     q_date = f"{ymd[:4]}/{ymd[4:6]}/{ymd[6:8]}"
     try:
         r = requests.post(
@@ -786,7 +832,6 @@ def _fetch_taifex_tx_single_day(ymd):
     return None
 
 def _fetch_finmind_tx_oi(start_d, end_d):
-    """第二層備援：從 FinMind 公開 API 取得外資臺股期貨(TX)未平倉數據"""
     out = {}
     try:
         r = requests.get(
@@ -1109,12 +1154,10 @@ def _col(a):
     return UP if a >= 0 else DN
 
 def _bar_short(a, mx, up):
-    """外資期貨空單專用柱狀：空單增加(a>=0)為綠色(看空)，空單減少(a<0)為紅色"""
     ok = (a >= 0) == up
     return f"<i style='height:{abs(a) / mx * 100:.0f}%;background:{DN if up else UP}'></i>" if ok else ""
 
 def _col_short(a):
-    """外資期貨空單專用文字顏色：空單增加(>0)為綠色(看空)，空單減少(<0)為紅色"""
     return DN if a >= 0 else UP
 
 def _tag_pos_cls(i, total=10):
@@ -1282,7 +1325,6 @@ def flows_html(days):
     return FL_HEAD + header_block + rows + js_str
 
 def fx_oi_html(fx_days):
-    """近 10 日外資期貨未平倉空單互動式圖表（空單增加為綠色看空、空單減少為紅色）"""
     raw = []
     oi_tags = []
     vals = []
@@ -1777,7 +1819,6 @@ def get_schedule_state(tw_df):
     }
 
 def compute_tech_fact_card(df_full, target_trade_date, label_name):
-    """計算盤前晨會技術面事實卡：嚴格取 target_trade_date 之前已收盤的最後一個交易日，量能採用證交所成交金額"""
     dts = _index_dates(df_full)
     now = datetime.now(TZ)
     cur_d = now.date()
@@ -1921,21 +1962,21 @@ def compute_tech_fact_card(df_full, target_trade_date, label_name):
         "levels_fact": levels_fact, "cond_fact": cond_fact,
     }
 
-# ───────────────────────── 升級版新聞擷取與大盤影響力評分引擎 ─────────────────────────
+# ───────────────────────── 升級版新聞擷取（跨媒體黑天鵝偵測）與 0050 法說會引擎 ─────────────────────────
 TOPIC_CLUSTERS = [
-    {"id": "policy_risk", "name": "救市政策 / 限空令 / 融資斷頭", "weight": 35,
+    {"id": "policy_risk", "name": "救市政策 / 限空令 / 融資斷頭", "weight": 32,
      "kw": ["限空令", "禁空令", "國安基金", "金管會", "融資", "維持率", "斷頭", "護盤", "平盤以下", "庫藏股", "央行"]},
-    {"id": "us_market",   "name": "美股四大指數 / 費半 / VIX", "weight": 32,
+    {"id": "us_market",   "name": "美股四大指數 / 費半 / VIX", "weight": 30,
      "kw": ["美股", "費半", "費城半導體", "那斯達克", "那指", "道瓊", "標普", "S&P", "VIX", "恐慌指數", "華爾街", "Nasdaq", "SOX"]},
-    {"id": "tsmc_semi",   "name": "台積電 / 晶圓代工 / 先進封裝", "weight": 26,
+    {"id": "tsmc_semi",   "name": "台積電 / 晶圓代工 / 先進封裝", "weight": 25,
      "kw": ["台積電", "台積ADR", "TSM", "2330", "CoWoS", "晶圓", "2奈米", "先進製程", "半導體", "semiconductor", "foundry"]},
-    {"id": "nvda_ai",     "name": "輝達 NVIDIA / AI 供應鏈", "weight": 25,
+    {"id": "nvda_ai",     "name": "輝達 NVIDIA / AI 供應鏈", "weight": 24,
      "kw": ["輝達", "NVIDIA", "NVDA", "黃仁勳", "Blackwell", "AI伺服器", "AI股", "鴻海", "廣達", "緯穎", "千金股"]},
-    {"id": "fed_macro",   "name": "聯準會利率 / 通膨 / 美債匯率", "weight": 26,
+    {"id": "fed_macro",   "name": "聯準會利率 / 通膨 / 美債匯率", "weight": 25,
      "kw": ["聯準會", "Fed", "升息", "降息", "利率", "CPI", "PPI", "非農", "鮑爾", "Powell", "美債", "殖利率", "通膨", "inflation", "台幣", "匯率"]},
     {"id": "tariff_geo",  "name": "關稅政策 / 出口管制 / 地緣", "weight": 22,
      "kw": ["關稅", "川普", "Trump", "tariff", "出口管制", "禁令", "晶片法", "制裁", "貿易戰", "232條款"]},
-    {"id": "tw_flow",     "name": "台股大盤 / 外資期現貨 / 投信籌碼", "weight": 24,
+    {"id": "tw_flow",     "name": "台股大盤 / 外資期現貨 / 投信籌碼", "weight": 23,
      "kw": ["加權指數", "台股", "盤前", "外資", "投信", "三大法人", "台指期", "ETF", "權值股", "賣超", "買超"]},
 ]
 
@@ -1943,7 +1984,7 @@ HIGH_IMPACT_WORDS = [
     "暴跌", "崩跌", "重挫", "狂瀉", "血洗", "飆漲", "大漲", "急彈", "熔斷",
     "限空令", "禁空令", "國安基金", "維持率", "斷頭", "護盤", "救市",
     "歷史最大", "史上", "新低", "新高", "升息", "降息", "VIX", "費半",
-    "台積電ADR", "台積ADR", "盤前", "翻黑", "修正區", "熊市",
+    "台積電ADR", "台積ADR", "盤前", "翻黑", "修正區", "熊市", "黑天鵝", "破產", "倒閉", "違約",
 ]
 
 def _assign_topic_cluster(title_txt):
@@ -1951,7 +1992,7 @@ def _assign_topic_cluster(title_txt):
     for cl in TOPIC_CLUSTERS:
         if any(k.upper() in t_up for k in cl["kw"]):
             return cl["id"], cl["name"], cl["weight"]
-    return "general_mkt", "國際財經與市場焦點", 8
+    return "general_mkt", "突發焦點 / 財經頭條", 16
 
 def _is_noise_news(title_txt):
     return any(re.search(pat, title_txt) for pat in NEWS_NOISE_PATTERNS)
@@ -1961,12 +2002,12 @@ def _score_news_impact(title_txt, base_weight, pub_dt, ref_dt, is_paywall):
     t_up = title_txt.upper()
     for w in HIGH_IMPACT_WORDS:
         if w.upper() in t_up:
-            score += 7.0
+            score += 6.5
     if re.search(r"\d+(\.\d+)?%|\d{3,4}點|\d+億", title_txt):
         score += 5.0
     if pub_dt is not None:
         age_hr = max(0.0, (ref_dt - pub_dt).total_seconds() / 3600.0)
-        score += max(0.0, 12.0 - age_hr * 0.25)
+        score += max(0.0, 10.0 - age_hr * 0.2)
     if is_paywall:
         score -= 4.0
     return score
@@ -1977,7 +2018,7 @@ def _title_bigrams(t):
         return {clean}
     return {clean[i:i + 2] for i in range(len(clean) - 1)}
 
-def _is_similar_event(title_a, title_b, threshold=0.45):
+def _is_similar_event(title_a, title_b, threshold=0.42):
     ba, bb = _title_bigrams(title_a), _title_bigrams(title_b)
     if not ba or not bb:
         return False
@@ -1996,9 +2037,24 @@ def _parse_rss_pubdt(pub_str):
     except Exception:
         return None
 
+def _match_tw50_company(title_txt):
+    """比對新聞標題是否提及 0050 成分股，回傳 (代號, 公司簡稱) 或 (None, None)"""
+    for code, aliases in TW50_CONSTITUENTS.items():
+        if code in title_txt:
+            return code, aliases[0]
+        for alias in aliases:
+            if alias in title_txt:
+                return code, aliases[0]
+    return None, None
+
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
-    """自動鎖定「上一次晨會 08:30 ～ 本次晨會 08:30」區間的新聞（含獨立政策救市通道）"""
+    """
+    自動鎖定「上一次晨會 08:30 ～ 本次晨會 08:30」區間：
+    1. 無關鍵字財經頭條通道（鉅亨頭條 + Google News 台灣/美國財經頭條）-> 捕捉未知黑天鵝
+    2. 專屬政策救市／美股宏觀通道 -> 防泛稱詞稀釋
+    3. 跨媒體共識度加權（多媒體同報事件自動躍升至前排）
+    """
     start_dt = datetime.fromisoformat(start_iso)
     end_dt = datetime.fromisoformat(end_iso)
     after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
@@ -2010,7 +2066,7 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
     seen_titles = set()
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    # 1. 鉅亨網 API：直接帶入 startAt / endAt 鎖定兩次晨會區間，避免盤中被最新新聞洗掉
+    # 1. 鉅亨網 API（保留 general_mkt 頭條，不再丟棄未知題材）
     for cat in ("headline", "tw_stock", "us_stock"):
         try:
             r_cn = requests.get(
@@ -2031,33 +2087,25 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
                     if not pub_dt or not (start_dt <= pub_dt <= end_dt):
                         continue
                     cid, cname, cw = _assign_topic_cluster(title)
-                    if cid == "general_mkt":
+                    # 僅在 tw_stock 分類過濾無關雜訊，headline/us_stock 全保留以捕捉黑天鵝
+                    if cat == "tw_stock" and cid == "general_mkt":
                         continue
                     url = f"https://news.cnyes.com/news/id/{nid}"
                     pub_str = pub_dt.strftime("%Y/%m/%d %H:%M")
                     score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=False)
+                    if cat == "headline":
+                        score += 4.0
                     seen_titles.add(title)
                     raw_candidates.append({
                         "source": "鉅亨網", "domain": "cnyes.com", "title": title, "url": url,
                         "pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
-                        "is_paywall": False, "score": score,
+                        "is_paywall": False, "score": score, "consensus": 1,
                     })
         except Exception:
             continue
 
-    # 2. 專屬「政策／救市／融資維持率」與「美股／宏觀」高優先通道
-    zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
-    policy_queries = [
-        f"({zh_sites}) (維持率 OR 限空令 OR 禁空令 OR 國安基金 OR 金管會 OR 證交所 OR 斷頭) after:{after_str} before:{before_str}",
-        f"({zh_sites}) (費半 OR 台積電ADR OR 輝達 OR VIX OR 聯準會 OR 升息 OR 降息) after:{after_str} before:{before_str}",
-    ]
-
-    def _parse_rss_query(q_str, src_name, dom, lang, is_paywall, limit_n=12):
+    def _parse_rss_url(rss_url, src_name, dom, is_paywall, limit_n=12):
         out_list = []
-        rss_url = (
-            f"https://news.google.com/rss/search?q={urllib.parse.quote(q_str)}"
-            f"&hl={'zh-TW' if lang == 'zh' else 'en-US'}&gl={'TW' if lang == 'zh' else 'US'}"
-        )
         try:
             r = requests.get(rss_url, headers=headers, timeout=5)
             if r.status_code != 200:
@@ -2088,32 +2136,49 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
                 out_list.append({
                     "source": real_src, "domain": dom, "title": title, "url": link,
                     "pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
-                    "is_paywall": is_paywall, "score": score,
+                    "is_paywall": is_paywall, "score": score, "consensus": 1,
                 })
         except Exception:
             pass
         return out_list
 
-    # 3. 平行執行：專屬高優先通道 + 各白名單媒體常規查詢
-    tasks = []
-    for pq in policy_queries:
-        tasks.append((pq, "財經媒體", "zh_whitelist", "zh", False, 15))
+    zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
+    tasks = [
+        # 無關鍵字限制：台灣財經頭條 & 美國財經頭條（專門捕捉未知黑天鵝事件）
+        ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", "財經頭條", "tw_biz", False, 20),
+        ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "US Business", "us_biz", False, 12),
+        # 專屬高優先政策救市 & 美股宏觀通道
+        (f"https://news.google.com/rss/search?q={urllib.parse.quote(f'({zh_sites}) (維持率 OR 限空令 OR 禁空令 OR 國安基金 OR 金管會 OR 證交所 OR 斷頭) after:{after_str} before:{before_str}')}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
+        (f"https://news.google.com/rss/search?q={urllib.parse.quote(f'({zh_sites}) (費半 OR 台積電ADR OR 輝達 OR VIX OR 聯準會 OR 升息 OR 降息) after:{after_str} before:{before_str}')}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
+    ]
     for src in NEWS_WHITELIST:
         dom, lang = src["domain"], src["lang"]
         if lang == "zh":
             q = f"site:{dom} (台股 OR 美股 OR 盤前 OR 外資 OR 台積電 OR 融資) after:{after_str} before:{before_str}"
         else:
             q = f"site:{dom} (Taiwan stock OR TSMC OR Philadelphia Semiconductor OR NVIDIA OR Fed OR VIX) after:{after_str} before:{before_str}"
-        tasks.append((q, src["name"], dom, lang, src["paywall"], 10))
+        rss_u = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl={'zh-TW' if lang == 'zh' else 'en-US'}&gl={'TW' if lang == 'zh' else 'US'}"
+        tasks.append((rss_u, src["name"], dom, src["paywall"], 10))
 
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = [ex.submit(_parse_rss_query, *t) for t in tasks]
+        futs = [ex.submit(_parse_rss_url, *t) for t in tasks]
         for fut in futs:
             for item in fut.result():
                 if item["title"] not in seen_titles:
                     seen_titles.add(item["title"])
                     raw_candidates.append(item)
 
+    # 2. 跨媒體共識度偵測（核心：捕捉無歷史關鍵字的突發黑天鵝）
+    for i, c1 in enumerate(raw_candidates):
+        sources_set = {c1["source"]}
+        for j, c2 in enumerate(raw_candidates):
+            if i != j and _is_similar_event(c1["title"], c2["title"], threshold=0.38):
+                sources_set.add(c2["source"])
+        c1["consensus"] = len(sources_set)
+        if c1["consensus"] >= 2:
+            c1["score"] += (c1["consensus"] - 1) * 18.0
+
+    # 3. 排序＋相似事件去重＋主題上限控管
     raw_candidates.sort(key=lambda x: x["score"], reverse=True)
     selected = []
     cluster_counts = {}
@@ -2140,6 +2205,96 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
 
     return selected[:max_count]
 
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_tw50_ir_news(start_iso, end_iso, max_count=8):
+    """擷取區間內 0050 成分股法說會相關新聞"""
+    start_dt = datetime.fromisoformat(start_iso)
+    end_dt = datetime.fromisoformat(end_iso)
+    after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
+    before_str = (end_dt.date() + timedelta(days=1)).strftime("%Y-%m-%d")
+    start_ts = int(start_dt.timestamp())
+    end_ts = int(end_dt.timestamp())
+
+    headers = {"User-Agent": "Mozilla/5.0"}
+    candidates = []
+    seen_titles = set()
+
+    # 1. 鉅亨網台股區間內篩選含「法說」且屬 0050 成分股的新聞
+    for cat in ("tw_stock", "headline"):
+        try:
+            r_cn = requests.get(
+                f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}",
+                params={"startAt": start_ts, "endAt": end_ts, "limit": 50},
+                headers=headers,
+                timeout=5,
+            )
+            if r_cn.status_code == 200:
+                for it in r_cn.json().get("items", {}).get("data", []):
+                    title = str(it.get("title", "")).strip()
+                    nid = it.get("newsId")
+                    pub_ts = it.get("publishAt", 0)
+                    if not nid or "法說" not in title or title in seen_titles:
+                        continue
+                    pub_dt = datetime.fromtimestamp(pub_ts, TZ) if pub_ts else None
+                    if not pub_dt or not (start_dt <= pub_dt <= end_dt):
+                        continue
+                    code, comp = _match_tw50_company(title)
+                    if code:
+                        seen_titles.add(title)
+                        candidates.append({
+                            "code": code, "company": comp, "title": title,
+                            "url": f"https://news.cnyes.com/news/id/{nid}",
+                            "source": "鉅亨網", "pub": pub_dt.strftime("%Y/%m/%d %H:%M"),
+                            "pub_ts": pub_ts,
+                        })
+        except Exception:
+            continue
+
+    # 2. Google News RSS 中文白名單專搜「法說會 / 法說」
+    zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
+    q = f"({zh_sites}) (法說會 OR 法說) after:{after_str} before:{before_str}"
+    rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=zh-TW&gl=TW"
+    try:
+        r = requests.get(rss_url, headers=headers, timeout=6)
+        if r.status_code == 200:
+            root = ET.fromstring(r.content)
+            for item in root.findall(".//item")[:40]:
+                raw_t = item.find("title")
+                link_el = item.find("link")
+                pub_el = item.find("pubDate")
+                src_el = item.find("source")
+                title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
+                link = (link_el.text if link_el is not None else "").strip()
+                if not title or not link or "法說" not in title or title in seen_titles:
+                    continue
+                pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
+                if pub_dt and not (start_dt <= pub_dt <= end_dt):
+                    continue
+                code, comp = _match_tw50_company(title)
+                if code:
+                    seen_titles.add(title)
+                    real_src = (src_el.text.strip() if (src_el is not None and src_el.text) else "財經媒體")
+                    candidates.append({
+                        "code": code, "company": comp, "title": title,
+                        "url": link, "source": real_src,
+                        "pub": pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else "",
+                        "pub_ts": int(pub_dt.timestamp()) if pub_dt else 0,
+                    })
+    except Exception:
+        pass
+
+    # 依時間新到舊排序，每家公司最多保留 1 則最具代表性新聞
+    candidates.sort(key=lambda x: x["pub_ts"], reverse=True)
+    selected, used_codes = [], set()
+    for c in candidates:
+        if len(selected) >= max_count:
+            break
+        if c["code"] in used_codes:
+            continue
+        selected.append(c)
+        used_codes.add(c["code"])
+    return selected
+
 # ───────────────────────── 動態生成新版 AI 提示詞 ─────────────────────────
 def build_external_ai_prompt(briefing):
     target_d = briefing["target_d"]
@@ -2150,17 +2305,30 @@ def build_external_ai_prompt(briefing):
     op = briefing["oi_pcr"]
     us = briefing["us"]
     news_list = briefing["news_list"]
+    ir_list = briefing.get("ir_list", [])
 
     if news_list:
         news_lines = []
         for idx, n in enumerate(news_list, 1):
             pub_info = f"｜發布時間：{n['pub']}" if n.get("pub") else ""
+            hot_info = f"｜跨媒體共識：{n['consensus']}家" if n.get("consensus", 1) >= 2 else ""
             news_lines.append(
-                f"{idx}. [{n['title']}]({n['url']}) （媒體：{n['source']}{pub_info}｜網址：{n['url']}）"
+                f"{idx}. [{n['title']}]({n['url']}) （媒體：{n['source']}{pub_info}{hot_info}｜網址：{n['url']}）"
             )
         news_sec = "\n".join(news_lines)
     else:
         news_sec = "1. （目前區間內未擷取到新聞網址）"
+
+    if ir_list:
+        ir_lines = []
+        for idx, it in enumerate(ir_list, 1):
+            pub_info = f"｜發布時間：{it['pub']}" if it.get("pub") else ""
+            ir_lines.append(
+                f"{idx}. 【{it['code']} {it['company']}】[{it['title']}]({it['url']}) （媒體：{it['source']}{pub_info}｜網址：{it['url']}）"
+            )
+        ir_sec = "\n".join(ir_lines)
+    else:
+        ir_sec = "（本區間內無 0050 成分股召開法說會之公開新聞）"
 
     if mg.get("ok"):
         m_pct = mg.get("margin_chg_pct")
@@ -2193,7 +2361,7 @@ def build_external_ai_prompt(briefing):
 1. 國際盤連動：最新美股四大指數表現、費城半導體指數漲跌幅，以及台積電 ADR 與台指期夜盤的收盤狀況。
 2. 籌碼面動向：最近一日外資、投信、自營商的現貨買賣超金額，以及外資在台指期未平倉淨口數、融資融券的增減變化。
 3. 技術面位階：加權指數目前相對於 5 日線、月線、季線的位置，以及量價關係是否背離。
-4. 題材與風險：近期強勢主流族群（如 AI、半導體、重電或金融等），以及明天的重大財經事件或法說會。
+4. 題材與風險：近期強勢主流族群（如 AI、半導體、重電或金融等），以及明天的重大財經事件或 0050 成分股法說會。
 5. 資金面:
 =>從匯率去看資金動向
 =>看市場的分別流入什麼市場?流出什麼市場?
@@ -2236,8 +2404,11 @@ def build_external_ai_prompt(briefing):
 - 美債 10Y 殖利率：{us['tnx_close']:.2f}%（{us['tnx_pct']:+.2f}%）
 - 台美匯率：{us['fx_close']:.2f}（{us['fx_chg']:+.3f} / {us['fx_pct']:+.2f}%）
 
+## F. 0050 成分股法說會動態（區間內，共 {len(ir_list)} 則）
+{ir_sec}
+
 # 分析流程（請依序完成）
-步驟 1：逐則整理新聞，並依照你挑選的八則新聞，輸出「事情發展」（發生什麼、關鍵數字、時間點），並放棄 Google News RSS 的加密重導向網址直接命令 AI改用「標題＋關鍵字」搜尋。
+步驟 1：逐則整理新聞（含 0050 成分股法說會重點），並依照你挑選的八則新聞，輸出「事情發展」（發生什麼、關鍵數字、時間點），並放棄 Google News RSS 的加密重導向網址直接命令 AI改用「標題＋關鍵字」搜尋。
 步驟 2：逐則分析「對台股大盤的影響」，除了分析字面上的因果關係，也去思考是否會有其他的連鎖反應，並標註利多／利空／、影響產業或個股
 步驟 3：解讀籌碼面，透過籌碼面妳看到了什麼?
 步驟 4：解讀技術面，指出趨勢位階、量價、關鍵支撐與壓力。
@@ -2245,7 +2416,7 @@ def build_external_ai_prompt(briefing):
 步驟 6：整合上述，找出「最可能的短線情境」
 
 # 輸出格式（嚴格依此）
-## 一、新聞重點
+## 一、新聞重點（含 0050 成分股法說會）
 | # | 事情發展（100字內） | 方向 | 影響標的 | 其他相關影響 |
 
 ## 二、籌碼面解讀
@@ -2272,7 +2443,6 @@ def build_external_ai_prompt(briefing):
     return prompt_text
 
 def render_ask_ai_buttons_html(prompt_text):
-    """產生問問 GPT、Gemini、Claude 的一鍵跳轉＋同步強制複製提示詞組件"""
     encoded_q = urllib.parse.quote(prompt_text)
     gpt_url = f"https://chatgpt.com/?q={encoded_q}"
     claude_url = f"https://claude.ai/new?q={encoded_q}"
@@ -2298,7 +2468,7 @@ body{{margin:0;background:transparent;font-family:-apple-system,"Noto Sans TC","
 </style></head><body>
 <div class="ai-bar">
   <div class="ai-title">
-    <span>🚀 一鍵問問 AI（已自動替換為今日最新 10 則新聞網址、籌碼與技術面數據）</span>
+    <span>🚀 一鍵問問 AI（已自動替換為最新 10 則新聞、0050 法說會、籌碼與技術面數據）</span>
     <small>GPT／Claude 點擊即自動帶入對話框；Gemini 因 Google 官方不開放網址填入，點擊時已自動複製提示詞，進頁面直接按 Ctrl+V 貼上即可送出</small>
   </div>
   <div class="btn-group">
@@ -2356,7 +2526,6 @@ function openAI(mode) {{
 </script></body></html>"""
 
 def _render_snapshot_cards(us_info):
-    """渲染晨會 5 張國際市場與匯率快照卡（下方以紅漲綠跌顯示變化數值與 %）"""
     def _chg_html(pct_val, extra_chg=None):
         c = UP if pct_val >= 0 else DN
         arr = "▲" if pct_val > 0 else ("▼" if pct_val < 0 else "—")
@@ -2417,10 +2586,10 @@ def briefing_page():
     with st.container(key="vote_card"):
         st.markdown(
             "<div class='fl-h'>晨會"
-            "<small>08:30 盤前簡報 & 一鍵問問 AI（自動彙整兩次晨會區間內 10 則高影響力白名單新聞、上市籌碼、隔夜美股與大盤技術面數據）</small></div>",
+            "<small>08:30 盤前簡報 & 一鍵問問 AI（自動彙整兩次晨會區間內 10 則高影響力新聞、0050 法說會、上市籌碼與大盤技術面）</small></div>",
             unsafe_allow_html=True,
         )
-        with st.spinner("正在載入晨會簡報、證交所官方日線與成交金額、籌碼與高影響力新聞…"):
+        with st.spinner("正在載入晨會簡報、證交所官方日線與成交金額、籌碼、跨媒體焦點新聞與 0050 法說會…"):
             tw_df = load_taiex_daily_verified()
             flows_all = last_15_flows()
 
@@ -2444,13 +2613,12 @@ def briefing_page():
             format_func=lambda d: f"{d:%Y/%m/%d}（週{WD[d.weekday()]}）",
         )
 
-        # 自動推算「上一次晨會 08:30 ～ 本次晨會 08:30」
         prev_candidates = [d for d in _index_dates(tw_df) if d < sel_d]
         prev_d = max(prev_candidates) if prev_candidates else (sel_d - timedelta(days=1))
         news_start_dt = TZ.localize(datetime.combine(prev_d, dtime(8, 30)))
         news_end_dt = TZ.localize(datetime.combine(sel_d, dtime(8, 30)))
         gap_hours = int((news_end_dt - news_start_dt).total_seconds() // 3600)
-        c2.info(f"📰 新聞自動擷取區間：{prev_d:%m/%d} 08:30 ～ {sel_d:%m/%d} 08:30（共 {gap_hours} 小時）")
+        c2.info(f"📰 新聞與法說會自動擷取區間：{prev_d:%m/%d} 08:30 ～ {sel_d:%m/%d} 08:30（共 {gap_hours} 小時）")
 
         tw_card = compute_tech_fact_card(tw_df, sel_d, "加權指數 (^TWII)")
         if not tw_card:
@@ -2497,6 +2665,11 @@ def briefing_page():
             news_end_dt.isoformat(),
             max_count=MAX_NEWS_COUNT,
         )
+        ir_list = fetch_tw50_ir_news(
+            news_start_dt.isoformat(),
+            news_end_dt.isoformat(),
+            max_count=8,
+        )
 
         briefing = {
             "target_d": sel_d,
@@ -2507,6 +2680,7 @@ def briefing_page():
             "oi_pcr": oi_pcr_info,
             "us": us_info,
             "news_list": news_list,
+            "ir_list": ir_list,
         }
 
         prompt_text = build_external_ai_prompt(briefing)
@@ -2537,12 +2711,33 @@ def briefing_page():
         else:
             for idx, n in enumerate(news_list, 1):
                 pub_txt = f"<span>🕒 {n['pub']}</span>" if n.get("pub") else ""
+                hot_badge = f"<span class='badge-hot'>🔥 跨媒體共識 ({n['consensus']}家)</span>" if n.get("consensus", 1) >= 2 else ""
                 st.markdown(
                     f"""<div class="news-item">
                         <a href="{n['url']}" target="_blank" rel="noopener noreferrer">{idx}. {n['title']} ↗</a>
                         <div class="news-meta">
+                            {hot_badge}
                             <span class="badge">{n['source']}</span>
                             <span class="badge">{n['cluster_name']}</span>
+                            {pub_txt}
+                        </div>
+                    </div>""",
+                    unsafe_allow_html=True,
+                )
+
+        st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='fl-h'>四、0050 成分股法說會動態（共 {len(ir_list)} 則）</div>", unsafe_allow_html=True)
+        if not ir_list:
+            st.info("本區間內無 0050 成分股召開法說會之公開新聞。")
+        else:
+            for idx, it in enumerate(ir_list, 1):
+                pub_txt = f"<span>🕒 {it['pub']}</span>" if it.get("pub") else ""
+                st.markdown(
+                    f"""<div class="news-item">
+                        <a href="{it['url']}" target="_blank" rel="noopener noreferrer">{idx}. 【{it['code']} {it['company']}】{it['title']} ↗</a>
+                        <div class="news-meta">
+                            <span class="badge-ir">0050 成分股法說會</span>
+                            <span class="badge">{it['source']}</span>
                             {pub_txt}
                         </div>
                     </div>""",
