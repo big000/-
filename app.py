@@ -51,7 +51,6 @@ NEWS_BLACKLIST = [
     "youtube.com", "threads.net", "cmoney.tw", "medium.com"
 ]
 
-# 過濾對大盤走向影響極低的個股盤中速報與公告雜訊
 NEWS_NOISE_PATTERNS = [
     r"盤中速報", r"盤中漲跌停", r"營收速報", r"領漲跌產業", r"大宗交易",
     r"股東會", r"除權息", r"除息日", r"申報轉讓", r"公告本公司",
@@ -397,6 +396,7 @@ def load_5m_today(sym):
         return d
     return d[d.index.date == d.index[-1].date()]
 
+# ───────────────────────── 三大法人與融資融券（證交所 + FinMind 雙層備援） ─────────────────────────
 @st.cache_data(ttl=900, show_spinner=False)
 def twse_day(ymd):
     try:
@@ -411,6 +411,78 @@ def twse_day(ymd):
         return {"外資": f("外資"), "投信": f("投信"), "自營": f("自營商"), "ymd": ymd}
     except Exception:
         return None
+
+def _fetch_finmind_total_flows(start_d, end_d):
+    """備援：從 FinMind 公開 API 批次取得上市三大法人買賣超（元）"""
+    by_ymd = {}
+    try:
+        r = requests.get(
+            "https://api.finmindtrade.com/api/v4/data",
+            params={
+                "dataset": "TaiwanStockTotalInstitutionalInvestors",
+                "start_date": start_d.strftime("%Y-%m-%d"),
+                "end_date": end_d.strftime("%Y-%m-%d"),
+            },
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=10,
+        ).json()
+        for row in r.get("data", []):
+            ymd = _norm_ymd(row.get("date", ""))
+            if not ymd:
+                continue
+            name = str(row.get("name", ""))
+            net = float(_parse_num(row.get("buy")) or 0.0) - float(_parse_num(row.get("sell")) or 0.0)
+            rec = by_ymd.setdefault(ymd, {"外資": 0.0, "投信": 0.0, "自營": 0.0, "ymd": ymd})
+            if name in ("Foreign_Investor", "Foreign_Dealer_Self"):
+                rec["外資"] += net
+            elif name == "Investment_Trust":
+                rec["投信"] += net
+            elif name in ("Dealer_self", "Dealer_Hedging"):
+                rec["自營"] += net
+    except Exception:
+        pass
+    out = []
+    for ymd in sorted(by_ymd.keys()):
+        dt = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
+        rec = by_ymd[ymd]
+        rec["d"] = dt.strftime("%m/%d")
+        rec["dt"] = dt
+        out.append(rec)
+    return out
+
+def _fetch_finmind_total_margin(start_d, end_d):
+    """備援：從 FinMind 公開 API 批次取得上市融資融券餘額、增減與變動幅度"""
+    by_ymd = {}
+    try:
+        r = requests.get(
+            "https://api.finmindtrade.com/api/v4/data",
+            params={
+                "dataset": "TaiwanStockTotalMarginPurchaseShortSale",
+                "start_date": start_d.strftime("%Y-%m-%d"),
+                "end_date": end_d.strftime("%Y-%m-%d"),
+            },
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=10,
+        ).json()
+        for row in r.get("data", []):
+            ymd = _norm_ymd(row.get("date", ""))
+            if not ymd:
+                continue
+            name = str(row.get("name", ""))
+            today_b = _parse_num(row.get("TodayBalance"))
+            yes_b = _parse_num(row.get("YesBalance"))
+            rec = by_ymd.setdefault(ymd, {"ok": False})
+            if name == "MarginPurchaseMoney" and today_b is not None:
+                rec["ok"] = True
+                rec["margin_yi"] = round(today_b / 1e5, 2)
+                rec["margin_chg_yi"] = round((today_b - yes_b) / 1e5, 2) if yes_b is not None else 0.0
+                rec["margin_chg_pct"] = round(((today_b - yes_b) / yes_b) * 100.0, 2) if (yes_b and yes_b > 0) else 0.0
+            elif name == "ShortSale" and today_b is not None:
+                rec["short_lots"] = int(today_b)
+                rec["short_chg_lots"] = int(today_b - yes_b) if yes_b is not None else 0
+    except Exception:
+        pass
+    return by_ymd
 
 def _fetch_margin_and_maint_raw(ymd):
     """單日抓取上市融資融券餘額、增減、融資變動幅度(%)與大盤融資維持率（供多執行緒批次呼叫）"""
@@ -538,11 +610,40 @@ def _fetch_margin_and_maint_raw(ymd):
 
 @st.cache_data(ttl=900, show_spinner=False)
 def twse_margin_day(ymd):
-    return _fetch_margin_and_maint_raw(ymd)
+    res = _fetch_margin_and_maint_raw(ymd)
+    if res.get("ok"):
+        return res
+    # 單日備援：FinMind
+    dt = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
+    fm = _fetch_finmind_total_margin(dt - timedelta(days=3), dt).get(ymd)
+    if fm and fm.get("ok"):
+        pct_val = fm.get("margin_chg_pct", 0.0)
+        pct_dir = f"增加 {abs(pct_val):.2f}%" if pct_val >= 0 else f"減少 {abs(pct_val):.2f}%"
+        return {
+            "ok": True,
+            "margin_yi": fm["margin_yi"],
+            "margin_chg_yi": fm["margin_chg_yi"],
+            "margin_chg_pct": pct_val,
+            "short_lots": fm.get("short_lots", 0),
+            "short_chg_lots": fm.get("short_chg_lots", 0),
+            "maint_ratio": None,
+            "label": f"融資餘額 {fm['margin_yi']:,.1f} 億（日增減 {fm['margin_chg_yi']:+.2f} 億，{pct_dir}）｜融券 {fm.get('short_lots', 0):,d} 張（{fm.get('short_chg_lots', 0):+,d} 張）",
+        }
+    return res
 
-@st.cache_data(ttl=900, show_spinner=False)
-def last_15_flows():
-    out, d = [], datetime.now(TZ)
+@st.cache_data(ttl=600, show_spinner=False)
+def _last_15_flows_cached(time_slot_key):
+    """
+    取得近 15 個已公布交易日之三大法人與近 10 日融資融券水位：
+    - 盤中（14:45 前）自動略過今日未更新日，直接以上一個交易日為最新資料
+    - 14:45 後若當日資料已更新即呈現當日；未更新則自動回退至上一交易日
+    - 若證交所限流/無回應，自動切換 FinMind 公開 API 備援補齊
+    """
+    now = datetime.now(TZ)
+    # 盤中 14:45 前證交所尚未公布當日法人資料，直接從前一天開始查
+    d = now - timedelta(days=1) if now.time() < dtime(14, 45) else now
+
+    out = []
     for _ in range(38):
         if len(out) == 15:
             break
@@ -552,12 +653,36 @@ def last_15_flows():
                 x["d"] = d.strftime("%m/%d")
                 x["dt"] = d.date()
                 out.append(x)
-        d = d - pd.Timedelta(days=1)
+        d = d - timedelta(days=1)
     out = out[::-1]
+
+    # 備援：若證交所遭限流導致資料不足，改由 FinMind 批次補齊
+    if len(out) < 10:
+        end_d = (now - timedelta(days=1)).date() if now.time() < dtime(14, 45) else now.date()
+        start_d = end_d - timedelta(days=38)
+        fm_flows = _fetch_finmind_total_flows(start_d, end_d)
+        if fm_flows:
+            by_ymd = {x["ymd"]: x for x in out}
+            for item in fm_flows:
+                if item["ymd"] not in by_ymd:
+                    by_ymd[item["ymd"]] = item
+            out = [by_ymd[k] for k in sorted(by_ymd.keys())][-15:]
+
+    if not out:
+        return []
 
     target_days = out[-10:]
     with ThreadPoolExecutor(max_workers=5) as ex:
         margin_results = list(ex.map(lambda item: _fetch_margin_and_maint_raw(item["ymd"]), target_days))
+
+    # 若有任何日期的融資融券未從證交所取得，以 FinMind 批次補齊
+    need_fm_margin = any(not (mg and mg.get("ok")) for mg in margin_results)
+    fm_margin_map = {}
+    if need_fm_margin:
+        fm_margin_map = _fetch_finmind_total_margin(
+            target_days[0]["dt"] - timedelta(days=3),
+            target_days[-1]["dt"],
+        )
 
     for item, mg in zip(target_days, margin_results):
         if mg and mg.get("ok"):
@@ -567,6 +692,14 @@ def last_15_flows():
             item["維持率"] = mg.get("maint_ratio")
             item["融券"] = mg["short_chg_lots"]
             item["融券餘額"] = mg["short_lots"]
+        elif item["ymd"] in fm_margin_map and fm_margin_map[item["ymd"]].get("ok"):
+            fm = fm_margin_map[item["ymd"]]
+            item["融資"] = fm["margin_chg_yi"]
+            item["融資幅度"] = fm.get("margin_chg_pct", 0.0)
+            item["融資餘額"] = fm["margin_yi"]
+            item["維持率"] = None
+            item["融券"] = fm.get("short_chg_lots", 0)
+            item["融券餘額"] = fm.get("short_lots")
         else:
             item["融資"] = 0.0
             item["融資幅度"] = 0.0
@@ -576,6 +709,16 @@ def last_15_flows():
             item["融券餘額"] = None
 
     return out
+
+def last_15_flows():
+    now = datetime.now(TZ)
+    # 以「日期 + 是否已過 14:45 + 是否已過 20:30」切分快取槽，確保盤後更新能即時刷新
+    phase = "pre" if now.time() < dtime(14, 45) else ("after_inst" if now.time() < dtime(20, 30) else "after_margin")
+    slot_key = f"{now.strftime('%Y%m%d')}_{phase}"
+    res = _last_15_flows_cached(slot_key)
+    if not res:
+        _last_15_flows_cached.clear()
+    return res
 
 def last_10_flows():
     return last_15_flows()[-10:]
@@ -1050,8 +1193,8 @@ def flows_html(days):
         s_bal = x.get("融券餘額")
 
         maint_str = f"{maint:.1f}%" if maint is not None else "未取得"
-        m_bal_str = f"{x['d']} 融資總額 {m_bal:,.1f}億｜大盤維持率 {maint_str}" if m_bal is not None else f"{x['d']} 融資總額 未取得｜大盤維持率 {maint_str}"
-        s_bal_str = f"{x['d']} 融券總額 {s_bal:,d}張" if s_bal is not None else f"{x['d']} 融券總額 未取得"
+        m_bal_str = f"{x['d']} 融資總額 {m_bal:,.1f}億｜大盤維持率 {maint_str}" if m_bal is not None else f"{x['d']} 融資總額 尚未更新｜大盤維持率 {maint_str}"
+        s_bal_str = f"{x['d']} 融券總額 {s_bal:,d}張" if s_bal is not None else f"{x['d']} 融券總額 尚未更新"
 
         m_tags.append(m_bal_str)
         s_tags.append(s_bal_str)
@@ -1231,7 +1374,7 @@ def strategy_data():
                 df.loc[last_idx, "Volume"] = max(df.loc[last_idx, "Volume"], g["Volume"].sum())
     return df, intra
 
-def simulate(df, intra, em=1.04, xm=0.98, sl=0.08, tp1=0.20, sl1=0.03, cool=5):
+def simulate(df, intra, em=1.04, xm=0.98, sl=0.05, tp1=0.20, sl1=0.03, cool=5):
     d = df.copy()
     for p in (5, 10, 240):
         d[f"m{p}"] = d.Close.rolling(p).mean()
@@ -1288,7 +1431,7 @@ def simulate(df, intra, em=1.04, xm=0.98, sl=0.08, tp1=0.20, sl1=0.03, cool=5):
                                 if bl <= sl_p:
                                     close(i, sl_p, "強勢觸價停損")
                                 elif bh > ep:
-                                    close(i, min(bh, exit_ma), "強勢均線停利")
+                                    close(i, min(round(ep + 0.01, 2), exit_ma), "強勢均線停利")
                         else:
                             if bl <= sl_p:
                                 close(i, sl_p, "強勢觸價停損")
@@ -1341,20 +1484,25 @@ def simulate(df, intra, em=1.04, xm=0.98, sl=0.08, tp1=0.20, sl1=0.03, cool=5):
 def entry_plan(df, s, em, xm, sl, tp1, sl1):
     c = df.Close.values
     last = float(c[-1])
+    limit_up = last * 1.20  # 00631L 槓桿 ETF 單日漲停上限 +20%
+
     if s["m5"] < s["m240"]:
         hit = s["m5"] > s["m10"] and s["m5b"] <= s["m10b"]
         if hit:
             ent, how = last, f"【弱勢進場】5MA 已上穿 10MA，明日開盤進場（以最新價 {last:,.2f} 估算）"
-        elif s["m5b"] > s["m10b"]:
+        elif s["m5"] > s["m10"]:
             return None, None, None, "【弱勢區間】5MA 已在 10MA 之上，需先回落到 10MA 下方、再重新上穿才會有弱勢進場訊號"
         else:
-            trig = float(c[-10:-1].sum() - 2 * c[-5:-1].sum())
-            ent, how = trig, f"【弱勢區間】收盤價需站上 {trig:,.2f}，5MA 才會上穿 10MA，隔日開盤進場（此價為估算進場價）"
+            trig = float(c[-9:].sum() - 2 * c[-4:].sum())
+            over_tag = "（已超越當日的漲停價格）" if trig > limit_up else ""
+            ent = trig
+            how = f"【弱勢區間】收盤價需站上 {trig:,.2f}{over_tag}，5MA 才會上穿 10MA，隔日開盤進場（此價為估算進場價）"
         return ent, ent * (1.0 - sl1), ent * (1.0 + tp1), how
 
     ent = s["m5"] * em
+    over_tag = "（已超越當日的漲停價格）" if ent > limit_up else ""
     stop_loss_only = ent * (1.0 - sl)
-    return ent, stop_loss_only, None, f"【強勢觸價進場】盤中價 ≥ {ent:,.2f}（前日 5MA {s['m5']:,.2f} × {em}）即觸價買進"
+    return ent, stop_loss_only, None, f"【強勢觸價進場】盤中價 ≥ {ent:,.2f}{over_tag}（前日 5MA {s['m5']:,.2f} × {em}）即觸價買進"
 
 def strategy_page():
     with st.container(key="strat_card"):
@@ -1374,17 +1522,17 @@ def strategy_page():
             c = st.columns(6)
             em = c[0].number_input("強勢進場乘數", value=1.04, step=0.01)
             xm = c[1].number_input("強勢出場乘數", value=0.98, step=0.01)
-            sl = c[2].number_input("強勢停損 %", value=8.0, step=0.5) / 100.0
+            sl = c[2].number_input("強勢停損 %", value=5.0, step=0.5) / 100.0
             tp1 = c[3].number_input("弱勢停利 %", value=20.0, step=1.0) / 100.0
             sl1 = c[4].number_input("弱勢停損 %", value=3.0, step=0.5) / 100.0
             cool = int(c[5].number_input("冷卻交易日", value=5, step=1))
 
         s = simulate(df, intra, em, xm, sl, tp1, sl1, cool)
-        weak = s["m5"] < s["m240"]
+        is_strong = s["m5"] > s["m240"]
         last = float(df.Close.iloc[-1])
         m = st.columns(4)
         m[0].metric("最新價", f"{last:,.2f}", f"{(last / df.Close.iloc[-2] - 1) * 100:+.2f}%")
-        m[1].metric("區間", "弱勢 (5MA<240MA)" if weak else "強勢 (5MA≥240MA)")
+        m[1].metric("區間", "強勢區間" if is_strong else "弱勢區間")
         m[2].metric("5MA / 10MA", f"{s['m5']:,.2f} / {s['m10']:,.2f}")
         m[3].metric("240MA", f"{s['m240']:,.2f}")
 
@@ -1433,13 +1581,16 @@ def strategy_page():
             if ent:
                 if s["cd"]:
                     st.caption(how)
+                over_limit = ent > (last * 1.20)
+                ent_label = "合理進場價（已超越當日的漲停價格）" if over_limit else "合理進場價"
+                ent_delta = f"{(ent / last - 1) * 100:+.2f}% vs 現價" + ("｜已超越當日的漲停價格" if over_limit else "")
                 k = st.columns(3)
-                k[0].metric("合理進場價", f"{ent:,.2f}", f"{(ent / last - 1) * 100:+.2f}% vs 現價", delta_color="off")
+                k[0].metric(ent_label, f"{ent:,.2f}", ent_delta, delta_color="off")
                 k[1].metric("觸價停損價 (<成本)", f"{stop:,.2f}", f"{(stop / ent - 1) * 100:+.2f}%", delta_color="off")
                 k[2].metric(
                     "停利機制",
                     f"{tp:,.2f}" if tp else f"均線停利（5MA×{xm:g} > 成本後啟動）",
-                    f"{(tp / ent - 1) * 100:+.2f}%" if tp else "價格 > 成本 且 ≤ 前日5MA×0.98 觸發",
+                    f"{(tp / ent - 1) * 100:+.2f}%" if tp else f"價格 > 成本 且 ≤ 前日5MA×{xm:g} 觸發",
                     delta_color="off",
                 )
 
@@ -1795,18 +1946,14 @@ def _is_noise_news(title_txt):
 def _score_news_impact(title_txt, base_weight, pub_dt, now_dt, is_paywall):
     score = float(base_weight)
     t_up = title_txt.upper()
-    # 命中高衝擊關鍵字加分
     for w in HIGH_IMPACT_WORDS:
         if w.upper() in t_up:
             score += 7.0
-    # 標題含具體漲跌幅或點數數字加分
     if re.search(r"\d+(\.\d+)?%|\d{3,4}點|\d+億", title_txt):
         score += 5.0
-    # 時效性衰減：越接近開盤權重越高
     if pub_dt is not None:
         age_hr = max(0.0, (now_dt - pub_dt).total_seconds() / 3600.0)
         score += max(0.0, 12.0 - age_hr * 0.25)
-    # 付費牆微扣分，讓免費可讀主流媒體在同事件中勝出
     if is_paywall:
         score -= 4.0
     return score
@@ -1846,7 +1993,6 @@ def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
     seen_titles = set()
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    # 1. 鉅亨網改抓「頭條(headline)」與「美股(us_stock)」，避免被 tw_stock 個股速報洗版
     for cat in ("headline", "us_stock"):
         try:
             r_cn = requests.get(
@@ -1880,7 +2026,6 @@ def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
         except Exception:
             continue
 
-    # 2. 白名單 Google News RSS：分兩組查詢（大盤政策/美股/籌碼 + 半導體/AI/聯準會），平行加速
     def _fetch_rss_for_source(src):
         out_list = []
         dom, lang = src["domain"], src["lang"]
@@ -1940,7 +2085,6 @@ def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
                 seen_titles.add(item["title"])
                 raw_candidates.append(item)
 
-    # 3. 依大盤影響力總分由高到低排序，並進行相似事件去重 + 單一主題上限控管（最多 3 則）
     raw_candidates.sort(key=lambda x: x["score"], reverse=True)
     selected = []
     cluster_counts = {}
@@ -1956,7 +2100,6 @@ def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
         selected.append(cand)
         cluster_counts[cid] = cluster_counts.get(cid, 0) + 1
 
-    # 若去重後不足 10 則，放寬主題上限補齊
     if len(selected) < max_count:
         for cand in raw_candidates:
             if len(selected) >= max_count:
@@ -2272,7 +2415,6 @@ def briefing_page():
             archive_dates,
             format_func=lambda d: f"{d:%Y/%m/%d}（週{WD[d.weekday()]}）",
         )
-        # 週一預設 68 小時（涵蓋上週五 13:30 收盤至週一盤前），平日預設 36 小時
         default_win_idx = 3 if sel_d.weekday() == 0 else 1
         win_hr = c2.selectbox("📰 新聞擷取時間窗（小時）", [24, 36, 48, 68, 72], index=default_win_idx)
 
