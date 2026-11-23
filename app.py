@@ -2,6 +2,7 @@ import os, io, csv, json, time, re, math
 import urllib.parse
 import urllib3
 import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, time as dtime, timedelta
 import numpy as np, pandas as pd, pytz, requests, yfinance as yf
@@ -32,7 +33,7 @@ ETF_TICKER = "00631L.TW"
 FX_TICKER = "TWD=X"
 SYM = ETF_TICKER
 MAX_ARCHIVE_DAYS = 5
-MAX_NEWS_COUNT = 10                              # 網站新聞擷取數量提升為 10 則
+MAX_NEWS_COUNT = 10                              # 網站新聞擷取數量為 10 則
 
 NEWS_WHITELIST = [
     {"name": "中央社",   "domain": "cna.com.tw",       "lang": "zh", "paywall": False},
@@ -48,6 +49,13 @@ NEWS_WHITELIST = [
 NEWS_BLACKLIST = [
     "ptt.cc", "dcard.tw", "kknews.cc", "mobile01.com", "facebook.com",
     "youtube.com", "threads.net", "cmoney.tw", "medium.com"
+]
+
+# 過濾對大盤走向影響極低的個股盤中速報與公告雜訊
+NEWS_NOISE_PATTERNS = [
+    r"盤中速報", r"盤中漲跌停", r"營收速報", r"領漲跌產業", r"大宗交易",
+    r"股東會", r"除權息", r"除息日", r"申報轉讓", r"公告本公司",
+    r"法說會日期", r"現增", r"可轉債定價", r"注意股", r"處置股",
 ]
 
 # ───────────────────────── 全域樣式（高對比字體） ─────────────────────────
@@ -209,6 +217,13 @@ def _clean(d):
     d = d[~d.index.duplicated()]
     return d.dropna(subset=["Close"])
 
+def _index_dates(df):
+    """安全將 DataFrame 索引轉為台北時區對應的 date 陣列，避免 UTC 時區偏移"""
+    idx = pd.DatetimeIndex(df.index)
+    if idx.tz is not None:
+        idx = idx.tz_convert(TZ).tz_localize(None)
+    return idx.date
+
 def _parse_num(val):
     if val is None:
         return None
@@ -236,9 +251,115 @@ def _norm_ymd(s):
         return digits
     return None
 
+def fmt_tw_amount(val, signed=False):
+    """格式化大盤成交金額（元）：四捨五入至億元，超過 1 兆則以兆元顯示"""
+    if val is None or pd.isna(val):
+        return "0億"
+    sign = ("+" if val >= 0 else "-") if signed else ("-" if val < 0 else "")
+    av = abs(float(val))
+    if av >= 1e12:
+        return f"{sign}{av / 1e12:,.2f}兆"
+    return f"{sign}{int(round(av / 1e8)):,d}億"
+
 @st.cache_data(ttl=300, show_spinner=False)
 def load_daily(sym, period="3y"):
     return _clean(yf.download(sym, period=period, interval="1d", auto_adjust=False, progress=False))
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _fetch_twse_taiex_month(ym_first_day):
+    """從證交所 MI_5MINS_HIST 取得該月份官方加權指數日K（開/高/低/收）"""
+    out = {}
+    try:
+        r = requests.get(
+            "https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST",
+            params={"date": ym_first_day, "response": "json"},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=8,
+            verify=False,
+        ).json()
+        if r.get("stat") == "OK":
+            for row in r.get("data", []):
+                if len(row) >= 5:
+                    ymd = _norm_ymd(row[0])
+                    o = _parse_num(row[1])
+                    h = _parse_num(row[2])
+                    l = _parse_num(row[3])
+                    c = _parse_num(row[4])
+                    if ymd and all(v is not None for v in (o, h, l, c)):
+                        dt = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
+                        out[dt] = (o, h, l, c)
+    except Exception:
+        pass
+    return out
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _fetch_twse_fmtqik_month(ym_first_day):
+    """從證交所 FMTQIK 取得該月份每日大盤成交金額（元）"""
+    out = {}
+    try:
+        r = requests.get(
+            "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK",
+            params={"date": ym_first_day, "response": "json"},
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=8,
+            verify=False,
+        ).json()
+        if r.get("stat") == "OK":
+            for row in r.get("data", []):
+                if len(row) >= 3:
+                    ymd = _norm_ymd(row[0])
+                    amt = _parse_num(row[2])
+                    if ymd and amt is not None:
+                        dt = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
+                        out[dt] = amt
+    except Exception:
+        pass
+    return out
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_taiex_daily_verified(period="3y"):
+    """載入加權指數日線，以證交所 MI_5MINS_HIST 校準開高低收，並以 FMTQIK 寫入每日成交金額（元）"""
+    df = load_daily(INDEX_TICKER, period=period).copy()
+    if df.empty:
+        return df
+
+    idx = pd.DatetimeIndex(df.index)
+    if idx.tz is not None:
+        idx = idx.tz_convert(TZ).tz_localize(None)
+    df.index = idx.normalize()
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    df["Volume"] = 0.0
+
+    now = datetime.now(TZ)
+    months = []
+    m_cursor = now.replace(day=1).date()
+    for _ in range(8):
+        months.append(m_cursor.strftime("%Y%m%d"))
+        m_cursor = (m_cursor - timedelta(days=1)).replace(day=1)
+
+    official_ohlc = {}
+    official_amt = {}
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        ohlc_futs = [ex.submit(_fetch_twse_taiex_month, m) for m in months[:2]]
+        amt_futs = [ex.submit(_fetch_twse_fmtqik_month, m) for m in months]
+        for fut in ohlc_futs:
+            official_ohlc.update(fut.result())
+        for fut in amt_futs:
+            official_amt.update(fut.result())
+
+    for dt, (o, h, l, c) in official_ohlc.items():
+        ts = pd.Timestamp(dt)
+        if ts in df.index:
+            df.loc[ts, ["Open", "High", "Low", "Close"]] = [o, h, l, c]
+        else:
+            df.loc[ts, ["Open", "High", "Low", "Close", "Volume"]] = [o, h, l, c, 0.0]
+
+    for dt, amt in official_amt.items():
+        ts = pd.Timestamp(dt)
+        if ts in df.index:
+            df.loc[ts, "Volume"] = float(amt)
+
+    return df.sort_index()
 
 @st.cache_data(ttl=60, show_spinner=False)
 def load_intraday():
@@ -292,9 +413,9 @@ def twse_day(ymd):
         return None
 
 def _fetch_margin_and_maint_raw(ymd):
-    """單日抓取上市融資融券餘額、增減與大盤融資維持率（供多執行緒批次呼叫）"""
+    """單日抓取上市融資融券餘額、增減、融資變動幅度(%)與大盤融資維持率（供多執行緒批次呼叫）"""
     headers = {"User-Agent": "Mozilla/5.0"}
-    margin_bal = margin_chg = None
+    margin_bal = margin_chg = margin_chg_pct = None
     short_bal = short_chg = None
     total_loan_k = None
     maint_ratio = None
@@ -322,6 +443,7 @@ def _fetch_margin_and_maint_raw(ymd):
                                 total_loan_k = curr_v
                                 margin_bal = curr_v / 1e5
                                 margin_chg = (curr_v - prev_v) / 1e5 if prev_v is not None else 0.0
+                                margin_chg_pct = ((curr_v - prev_v) / prev_v) * 100.0 if (prev_v and prev_v > 0) else 0.0
                         elif "融券" in item_name and "交易單位" in item_name:
                             prev_s = _parse_num(row[4])
                             curr_s = _parse_num(row[5])
@@ -333,7 +455,6 @@ def _fetch_margin_and_maint_raw(ymd):
     except Exception:
         pass
 
-    # 若 ALL 模式的統計表未取到，退回 MS 模式取融資融券總額
     if margin_bal is None:
         try:
             r_ms = requests.get(
@@ -353,6 +474,7 @@ def _fetch_margin_and_maint_raw(ymd):
                             total_loan_k = curr_v
                             margin_bal = curr_v / 1e5
                             margin_chg = (curr_v - prev_v) / 1e5 if prev_v is not None else 0.0
+                            margin_chg_pct = ((curr_v - prev_v) / prev_v) * 100.0 if (prev_v and prev_v > 0) else 0.0
                     elif "融券" in item_name and "交易單位" in item_name:
                         prev_s = _parse_num(row[4])
                         curr_s = _parse_num(row[5])
@@ -362,7 +484,6 @@ def _fetch_margin_and_maint_raw(ymd):
         except Exception:
             pass
 
-    # 計算該日大盤融資維持率 (%)
     if total_loan_k and total_loan_k > 0 and stock_rows:
         price_map = {}
         try:
@@ -401,16 +522,19 @@ def _fetch_margin_and_maint_raw(ymd):
 
     if margin_bal is not None:
         maint_txt = f"｜大盤維持率 {maint_ratio:.1f}%" if maint_ratio is not None else ""
+        pct_val = round(margin_chg_pct, 2) if margin_chg_pct is not None else 0.0
+        pct_dir = f"增加 {abs(pct_val):.2f}%" if pct_val >= 0 else f"減少 {abs(pct_val):.2f}%"
         return {
             "ok": True,
             "margin_yi": round(margin_bal, 2),
             "margin_chg_yi": round(margin_chg, 2),
+            "margin_chg_pct": pct_val,
             "short_lots": short_bal or 0,
             "short_chg_lots": short_chg or 0,
             "maint_ratio": maint_ratio,
-            "label": f"融資餘額 {margin_bal:,.1f} 億（日增減 {margin_chg:+.2f} 億）{maint_txt}｜融券 {short_bal or 0:,d} 張（{short_chg or 0:+,d} 張）",
+            "label": f"融資餘額 {margin_bal:,.1f} 億（日增減 {margin_chg:+.2f} 億，{pct_dir}）{maint_txt}｜融券 {short_bal or 0:,d} 張（{short_chg or 0:+,d} 張）",
         }
-    return {"ok": False, "label": "未取得", "maint_ratio": None}
+    return {"ok": False, "label": "未取得", "maint_ratio": None, "margin_chg_pct": None}
 
 @st.cache_data(ttl=900, show_spinner=False)
 def twse_margin_day(ymd):
@@ -431,7 +555,6 @@ def last_15_flows():
         d = d - pd.Timedelta(days=1)
     out = out[::-1]
 
-    # 為近 10 個交易日平行補齊：融資增減、融資總額、融券增減、融券總額、大盤融資維持率
     target_days = out[-10:]
     with ThreadPoolExecutor(max_workers=5) as ex:
         margin_results = list(ex.map(lambda item: _fetch_margin_and_maint_raw(item["ymd"]), target_days))
@@ -439,12 +562,14 @@ def last_15_flows():
     for item, mg in zip(target_days, margin_results):
         if mg and mg.get("ok"):
             item["融資"] = mg["margin_chg_yi"]
+            item["融資幅度"] = mg.get("margin_chg_pct", 0.0)
             item["融資餘額"] = mg["margin_yi"]
             item["維持率"] = mg.get("maint_ratio")
             item["融券"] = mg["short_chg_lots"]
             item["融券餘額"] = mg["short_lots"]
         else:
             item["融資"] = 0.0
+            item["融資幅度"] = 0.0
             item["融資餘額"] = None
             item["維持率"] = None
             item["融券"] = 0
@@ -549,7 +674,6 @@ def _fetch_taifex_fx_oi_cached(anchor_ymd):
     end_d = need_days[-1]["dt"]
 
     by_ymd = {}
-    # 1. 第一層：期交所 CSV 批次下載端點（支援忽略 SSL 憑證與雙編碼自動切換）
     try:
         r = requests.post(
             "https://www.taifex.com.tw/cht/3/futContractsDateDown",
@@ -592,7 +716,6 @@ def _fetch_taifex_fx_oi_cached(anchor_ymd):
     except Exception:
         pass
 
-    # 2. 第二層：若有缺漏日期，使用 FinMind 公開 API 批次補齊
     missing_ymds = [x["ymd"] for x in need_days if x["ymd"] not in by_ymd]
     if missing_ymds:
         fm_map = _fetch_finmind_tx_oi(start_d, end_d)
@@ -600,7 +723,6 @@ def _fetch_taifex_fx_oi_cached(anchor_ymd):
             if ymd not in by_ymd:
                 by_ymd[ymd] = info
 
-    # 3. 第三層：若仍有缺漏日期，平行以期交所單日網頁查詢補齊
     missing_ymds = [x["ymd"] for x in need_days if x["ymd"] not in by_ymd]
     if missing_ymds:
         with ThreadPoolExecutor(max_workers=5) as ex:
@@ -632,7 +754,6 @@ def _fetch_taifex_fx_oi_cached(anchor_ymd):
                 "net_oi": None,
             })
 
-    # 計算每日未平倉空單增減
     for i in range(len(ordered)):
         cur_ns = ordered[i]["net_short"]
         prev_ns = ordered[i - 1]["net_short"] if i > 0 else None
@@ -647,7 +768,6 @@ def last_10_taifex_fx_oi():
     flows = last_15_flows()
     anchor = flows[-1]["ymd"] if flows else datetime.now(TZ).strftime("%Y%m%d")
     res = _fetch_taifex_fx_oi_cached(anchor)
-    # 若全部未取得，清除快取以便下次重試
     if res and all(x.get("net_short") is None for x in res):
         _fetch_taifex_fx_oi_cached.clear()
     return res
@@ -714,6 +834,7 @@ BASE = LW + (
     'const UP="#ff4d5a",DN="#22c55e",H=__H__,el=document.getElementById("c"),lg=document.getElementById("lg"),D=__DATA__;'
     'const pad=n=>String(n).padStart(2,"0"),f2=x=>x.toLocaleString("en",{minimumFractionDigits:2,maximumFractionDigits:2});'
     'const big=v=>v>=1e8?(v/1e8).toFixed(1)+"億":v>=1e4?(v/1e4).toFixed(0)+"萬":v;'
+    'const fmtAmt=v=>v>=1e12?(v/1e12).toFixed(2)+"兆":Math.round(v/1e8).toLocaleString("en")+"億";'
     'const mk=o=>LightweightCharts.createChart(el,Object.assign({width:el.clientWidth,height:H,'
     'layout:{background:{color:"#000"},textColor:"#9a9aa6",fontSize:11},'
     'localization:{dateFormat:"yyyy/MM/dd"},'
@@ -730,7 +851,7 @@ DAILY_JS = (
     'const cs=chart.addCandlestickSeries({upColor:UP,downColor:DN,borderUpColor:UP,borderDownColor:DN,wickUpColor:UP,wickDownColor:DN});'
     'cs.setData(D.k);cs.priceScale().applyOptions({scaleMargins:{top:.1,bottom:.22}});'
     'const vs=chart.addHistogramSeries({priceFormat:{type:"volume"},priceScaleId:"v",lastValueVisible:false,priceLineVisible:false});'
-    'vs.setData(D.k.map((b,i)=>({time:b.time,value:D.v[i],color:b.close>=b.open?"rgba(255,77,90,.55)":"rgba(34,197,94,.55)"})));'
+    'vs.setData(D.k.map((b,i)=>{const p=i?D.k[i-1].close:b.open;return{time:b.time,value:D.v[i],color:b.close>=p?"rgba(255,77,90,.55)":"rgba(34,197,94,.55)"}}));'
     'chart.priceScale("v").applyOptions({scaleMargins:{top:.82,bottom:0}});'
     'const C={5:"#fbbf24",10:"#60a5fa",20:"#c084fc",60:"#34d399",240:"#f472b6"};'
     'for(const p in C){const s=chart.addLineSeries({color:C[p],lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});'
@@ -738,7 +859,8 @@ DAILY_JS = (
     'chart.timeScale().setVisibleLogicalRange({from:n-35,to:n+2});'
     'const idx={};D.k.forEach((b,i)=>idx[b.time]=i);'
     'function show(t){const i=(t in idx)?idx[t]:n-1,b=D.k[i],p=i?D.k[i-1].close:b.open,ch=b.close-p,pc=ch/p*100,c=ch>=0?UP:DN,s=ch>=0?"+":"";'
-    'lg.innerHTML=`<b style="color:#fff">${b.time.replace(/-/g,"/")}</b> 開 ${f2(b.open)} 高 ${f2(b.high)} 低 ${f2(b.low)} 收 <b style="color:${c}">${f2(b.close)}</b> <span style="color:${c}">${s}${f2(ch)} (${s}${pc.toFixed(2)}%)</span> 量 ${big(D.v[i])}<br>`+'
+    'const vStr=D.isAmt?("成交金額 "+fmtAmt(D.v[i])):("量 "+big(D.v[i]));'
+    'lg.innerHTML=`<b style="color:#fff">${b.time.replace(/-/g,"/")}</b> 開 ${f2(b.open)} 高 ${f2(b.high)} 低 ${f2(b.low)} 收 <b style="color:${c}">${f2(b.close)}</b> <span style="color:${c}">${s}${f2(ch)} (${s}${pc.toFixed(2)}%)</span> ${vStr}<br>`+'
     'Object.keys(C).map(k=>`<span style="color:${C[k]}">MA${k} ${D.m[k][i]==null?"--":f2(D.m[k][i])}</span>`).join(" ")}'
     'chart.subscribeCrosshairMove(q=>show(tkey(q.time)));show();</script>'
 )
@@ -779,7 +901,7 @@ INTRA_JS = (
     'chart.subscribeCrosshairMove(q=>show(q.time));show();</script>'
 )
 
-def daily_html(df, h=390, n=130):
+def daily_html(df, h=390, n=130, is_amount=False):
     d = df.copy()
     if "Volume" not in d:
         d["Volume"] = 0
@@ -789,7 +911,7 @@ def daily_html(df, h=390, n=130):
     k = [dict(time=i.strftime("%Y-%m-%d"), open=round(float(r.Open), 2), high=round(float(r.High), 2),
               low=round(float(r.Low), 2), close=round(float(r.Close), 2)) for i, r in d.iterrows()]
     m = {p: [None if pd.isna(x) else round(float(x), 2) for x in d[f"MA{p}"]] for p in (5, 10, 20, 60, 240)}
-    data = dict(k=k, v=[int(x) if pd.notna(x) else 0 for x in d.Volume], m=m)
+    data = dict(k=k, v=[float(x) if pd.notna(x) else 0.0 for x in d.Volume], m=m, isAmt=is_amount)
     return (BASE + DAILY_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
 
 def daily_line_html(df, h=390, n=180):
@@ -812,7 +934,7 @@ def pick(label, opts, key):
     return st.segmented_control(label, opts, default=opts[0], key=key, label_visibility="collapsed") or opts[0]
 
 def prev_close(daily, d):
-    dts = pd.DatetimeIndex(daily.index).tz_localize(None).date
+    dts = _index_dates(daily)
     sub = daily.Close[dts < d.index[-1].date()]
     if not sub.empty:
         c_last = float(d.Close.iloc[-1])
@@ -854,6 +976,8 @@ body{margin:0;background:transparent;color:#e8e6ee;font-family:-apple-system,"No
 .fl.has-bal{padding-top:26px}
 .fl .nm{font-weight:700;color:#fff;white-space:nowrap}
 .fl .lt{font-size:1.12rem;font-weight:800;white-space:nowrap}
+.fl .lt-wrap{display:inline-flex;flex-direction:column;align-items:center;line-height:1.15}
+.fl .lt-sub{font-size:.78rem;font-weight:800;margin-bottom:2px;white-space:nowrap}
 .fl .sm{font-size:.98rem;color:#d0cde0}
 .fl .sm .row{display:flex;gap:20px;white-space:nowrap}
 .fl .sm b{font-weight:700;font-size:1.02rem}
@@ -897,6 +1021,8 @@ function updateFlow(i,hl){
   keys.forEach(k=>{
     const e=document.getElementById('val_'+k);
     if(e){e.innerText=d[k];e.style.color=d[k+'c'];}
+    const sub=document.getElementById('sub_'+k);
+    if(sub && d[k+'sub']!==undefined){sub.innerText=d[k+'sub'];sub.style.color=d[k+'c'];}
   });
   document.getElementById('dlab').innerText=(hl?d.d:'最新 '+d.d)+' __DLAB_SUFFIX__';
   document.querySelectorAll('[data-i]').forEach(e=>e.classList.toggle('hi',hl&&Number(e.dataset.i)===i));
@@ -917,6 +1043,7 @@ def flows_html(days):
     for x in days:
         f, t, z = x["外資"] / 1e8, x["投信"] / 1e8, x["自營"] / 1e8
         m_chg = float(x.get("融資", 0.0) or 0.0)
+        m_pct = float(x.get("融資幅度", 0.0) or 0.0)
         s_chg = int(x.get("融券", 0) or 0)
         m_bal = x.get("融資餘額")
         maint = x.get("維持率")
@@ -933,17 +1060,17 @@ def flows_html(days):
             "外資": f"{f:+,.1f}億", "外資c": _col(f),
             "投信": f"{t:+,.1f}億", "投信c": _col(t),
             "自營": f"{z:+,.1f}億", "自營c": _col(z),
-            "融資": f"{m_chg:+,.2f}億", "融資c": _col(m_chg),
+            "融資": f"{m_chg:+,.2f}億", "融資c": _col(m_chg), "融資sub": f"{m_pct:+.2f}%",
             "融券": f"{s_chg:+,d}張", "融券c": _col(s_chg),
         })
 
     total_n = len(days)
     row_configs = [
-        ("外資", [x["外資"] / 1e8 for x in days], lambda v: f"{v:+,.1f}億", None),
-        ("投信", [x["投信"] / 1e8 for x in days], lambda v: f"{v:+,.1f}億", None),
-        ("自營", [x["自營"] / 1e8 for x in days], lambda v: f"{v:+,.1f}億", None),
-        ("融資", [float(x.get("融資", 0.0) or 0.0) for x in days], lambda v: f"{v:+,.2f}億", m_tags),
-        ("融券", [int(x.get("融券", 0) or 0) for x in days], lambda v: f"{int(round(v)):+,d}張", s_tags),
+        ("外資", [x["外資"] / 1e8 for x in days], lambda v: f"{v:+,.1f}億", None, False),
+        ("投信", [x["投信"] / 1e8 for x in days], lambda v: f"{v:+,.1f}億", None, False),
+        ("自營", [x["自營"] / 1e8 for x in days], lambda v: f"{v:+,.1f}億", None, False),
+        ("融資", [float(x.get("融資", 0.0) or 0.0) for x in days], lambda v: f"{v:+,.2f}億", m_tags, True),
+        ("融券", [int(x.get("融券", 0) or 0) for x in days], lambda v: f"{int(round(v)):+,d}張", s_tags, False),
     ]
 
     header_block = (
@@ -956,7 +1083,7 @@ def flows_html(days):
     )
 
     rows = ""
-    for k, v, fmt_fn, tag_list in row_configs:
+    for k, v, fmt_fn, tag_list, has_sub in row_configs:
         mx = max(abs(a) for a in v) or 1
         bar_cells = []
         for i, a in enumerate(v):
@@ -968,9 +1095,20 @@ def flows_html(days):
         bars = "".join(bar_cells)
         s5, s10 = sum(v[-5:]), sum(v)
         row_cls = "fl has-bal" if tag_list else "fl"
+        if has_sub:
+            last_sub = raw[-1].get(f"{k}sub", "") if raw else ""
+            lt_cell = (
+                f"<div><div class='lt-wrap'>"
+                f"<div class='lt-sub' id='sub_{k}' style='color:{_col(v[-1])}'>{last_sub}</div>"
+                f"<div class='lt' id='val_{k}' style='color:{_col(v[-1])}'>{fmt_fn(v[-1])}</div>"
+                f"</div></div>"
+            )
+        else:
+            lt_cell = f"<div class='lt' id='val_{k}' style='color:{_col(v[-1])}'>{fmt_fn(v[-1])}</div>"
+
         rows += (
             f"<div class='{row_cls}'><div class='nm'>{k}</div>"
-            f"<div class='lt' id='val_{k}' style='color:{_col(v[-1])}'>{fmt_fn(v[-1])}</div>"
+            f"{lt_cell}"
             f"<div class='bars'>{bars}</div>"
             f"<div class='sm'><div class='row'>"
             f"<div style='width:105px'><b style='color:{_col(s5)}'>{fmt_fn(s5)}</b></div>"
@@ -1048,7 +1186,7 @@ def fx_oi_html(fx_days):
     return FL_HEAD + header_block + rows + js_str
 
 def market_page():
-    daily = load_daily(INDEX_TICKER)
+    daily = load_taiex_daily_verified()
     with st.container(key="chart_card"):
         l, r = st.columns([5, 2], vertical_alignment="center")
         l.markdown(f"<div class='ttl'>加權指數<span>{INDEX_TICKER}</span></div>", unsafe_allow_html=True)
@@ -1063,14 +1201,14 @@ def market_page():
         elif daily.empty:
             st.warning("日線資料載入失敗。")
         else:
-            components.html(daily_html(daily, h=390), height=400)
+            components.html(daily_html(daily, h=390, is_amount=True), height=400)
 
     st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
     with st.container(key="flow_card"):
         with st.spinner("讀取證交所三大法人、融資融券與近 10 日大盤維持率…"):
             days = last_10_flows()
         if days:
-            components.html(flows_html(days), height=395, scrolling=False)
+            components.html(flows_html(days), height=415, scrolling=False)
         else:
             st.warning("目前無法取得證交所三大法人與融資融券資料。")
 
@@ -1094,14 +1232,6 @@ def strategy_data():
     return df, intra
 
 def simulate(df, intra, em=1.04, xm=0.98, sl=0.08, tp1=0.20, sl1=0.03, cool=5):
-    """
-    完全對齊 XQ 新版邏輯：
-    - 模式 1 (弱勢區間 entry_regime = 1)：前日 5MA < 240MA 且 5MA 金叉 10MA 進場；+20% 弱勢觸價停利 / -3% 弱勢觸價停損。
-    - 模式 2 (強勢區間 entry_regime = 2)：前日 5MA >= 240MA 且 盤中價 >= 前日5MA * em 進場；
-      出場依成本價 (ep) 分流：
-        條件 A (Close < ep 且 Close <= ep*(1-sl)) -> 強勢觸價停損
-        條件 B (Close > ep 且 Close <= 前日5MA*xm) -> 強勢均線停利
-    """
     d = df.copy()
     for p in (5, 10, 240):
         d[f"m{p}"] = d.Close.rolling(p).mean()
@@ -1126,14 +1256,12 @@ def simulate(df, intra, em=1.04, xm=0.98, sl=0.08, tp1=0.20, sl1=0.03, cool=5):
         pos, reg, last = 0, 0, i
 
     for i in range(241, len(d)):
-        m5, m10, m240 = M5[i - 1], M10[i - 1], M240[i - 1]  # m5 即 XQ 中的 ma_prev (前日 5MA)
+        m5, m10, m240 = M5[i - 1], M10[i - 1], M240[i - 1]
         m5b, m10b = M5[i - 2], M10[i - 2]
         bars = intra.get(dates[i]) or [(O[i], Hh[i], L[i], C[i])]
 
         for j, (bo, bh, bl, bc) in enumerate(bars):
-            # 3. 出場邏輯 (盤中實時監控報價)
             if pos > 0:
-                # 模式 1：弱勢區間出場
                 if reg == 1:
                     tp_p = ep * (1.0 + tp1)
                     sl_p = ep * (1.0 - sl1)
@@ -1145,42 +1273,30 @@ def simulate(df, intra, em=1.04, xm=0.98, sl=0.08, tp1=0.20, sl1=0.03, cool=5):
                         close(i, sl_p, "弱勢觸價停損")
                     elif bh >= tp_p:
                         close(i, tp_p, "弱勢觸價停利")
-
-                # 模式 2：強勢區間出場（依成本價 ep 分流停損與均線停利）
                 elif reg == 2:
                     sl_p = ep * (1.0 - sl)
                     exit_ma = m5 * xm
-
-                    # 先檢查該根 K 棒開盤價 bo 是否直接觸發條件 A 或條件 B
                     if bo < ep and bo <= sl_p:
                         close(i, bo, "強勢觸價停損")
                     elif bo > ep and bo <= exit_ma:
                         close(i, bo, "強勢均線停利")
                     else:
-                        # 再檢查該根 K 棒盤中高低點觸價
                         if exit_ma > ep:
                             if bo > exit_ma and bl <= exit_ma:
-                                # 從 exit_ma 上方回落觸及 exit_ma（此時價格 > ep 且 <= exit_ma，觸發條件 B）
                                 close(i, exit_ma, "強勢均線停利")
                             elif bo <= ep:
-                                # 開盤在成本價以下但尚未跌破停損 (sl_p < bo <= ep)
                                 if bl <= sl_p:
                                     close(i, sl_p, "強勢觸價停損")
                                 elif bh > ep:
                                     close(i, min(bh, exit_ma), "強勢均線停利")
                         else:
-                            # 當 exit_ma <= ep 時，條件 B (Close > ep and Close <= exit_ma) 不可能成立，只看條件 A 停損
                             if bl <= sl_p:
                                 close(i, sl_p, "強勢觸價停損")
-
-            # 4. 進場邏輯 (無部位且超過冷卻期)
             elif (i - last) > cool:
                 ent, r, lbl = None, 0, ""
-                # 模式 1：弱勢區間進場 (昨日 5MA < 240MA 且昨日 5MA 金叉 10MA)
                 if m5 < m240:
                     if j == 0 and m5 > m10 and m5b <= m10b:
                         ent, r, lbl = bo, 1, "弱勢進場"
-                # 模式 2：強勢區間進場 (昨日 5MA >= 240MA 且盤中價 >= 前日5MA * Entry_Mult)
                 else:
                     lv = m5 * em
                     if bo >= lv:
@@ -1190,7 +1306,6 @@ def simulate(df, intra, em=1.04, xm=0.98, sl=0.08, tp1=0.20, sl1=0.03, cool=5):
 
                 if ent is not None:
                     pos, ep, reg, ei, ent_label = 1, ent, r, i, lbl
-                    # 檢查進場當根 K 棒進場後是否立即觸發停損或停利
                     if r == 1:
                         tp_p = ep * (1.0 + tp1)
                         sl_p = ep * (1.0 - sl1)
@@ -1237,7 +1352,6 @@ def entry_plan(df, s, em, xm, sl, tp1, sl1):
             ent, how = trig, f"【弱勢區間】收盤價需站上 {trig:,.2f}，5MA 才會上穿 10MA，隔日開盤進場（此價為估算進場價）"
         return ent, ent * (1.0 - sl1), ent * (1.0 + tp1), how
 
-    # 強勢區間：進場價為 5MA * em，初始停損固定為進場價 * (1 - sl)，均線停利需待 5MA * xm > 成本後才啟動
     ent = s["m5"] * em
     stop_loss_only = ent * (1.0 - sl)
     return ent, stop_loss_only, None, f"【強勢觸價進場】盤中價 ≥ {ent:,.2f}（前日 5MA {s['m5']:,.2f} × {em}）即觸價買進"
@@ -1342,7 +1456,7 @@ def strategy_page():
             else:
                 components.html(intraday_html(d, prev_close(df, d), h=390, step=300, floor=0.5, dec=2, mm=0.01), height=400)
         else:
-            components.html(daily_html(df, h=390), height=400)
+            components.html(daily_html(df, h=390, is_amount=False), height=400)
     if s["trades"]:
         st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
         with st.container(key="trade_card"):
@@ -1436,13 +1550,12 @@ def fetch_overnight_us_market(upto_date):
             d = load_daily(sym, period="1mo")
             if d.empty:
                 continue
-            dts = pd.DatetimeIndex(d.index).tz_localize(None).date
-            sub = d[dts <= upto_date]
+            dts = _index_dates(d)
+            sub = d[dts <= upto_date] if k == "fx" else d[dts < upto_date]
             if len(sub) < 2:
                 sub = d
             c = float(sub["Close"].iloc[-1])
             p = float(sub["Close"].iloc[-2]) if len(sub) >= 2 else c
-            # 針對匯率跨日重複報價防呆：往前找最後一個有變動的收盤價
             if k == "fx" and abs(c - p) < 1e-4 and len(sub) >= 3:
                 for prev_candidate in reversed(sub["Close"].iloc[:-1].values):
                     if abs(c - float(prev_candidate)) >= 1e-4:
@@ -1460,12 +1573,21 @@ def fetch_overnight_us_market(upto_date):
 def get_schedule_state(tw_df):
     now = datetime.now(TZ)
     cur_d = now.date()
-    dts = [i.date() if hasattr(i, "date") else i for i in tw_df.index]
+    dts = list(_index_dates(tw_df))
     unique_dates = sorted(list(set(dts)), reverse=True)
     is_trading, _ = is_tw_trading_day(cur_d)
 
-    if is_trading and cur_d not in unique_dates:
-        unique_dates.insert(0, cur_d)
+    if is_trading:
+        if cur_d not in unique_dates:
+            unique_dates.insert(0, cur_d)
+        if now.time() >= dtime(15, 0):
+            next_days, _, _ = future_trading_days(cur_d, 1)
+            if next_days and next_days[0] not in unique_dates:
+                unique_dates.insert(0, next_days[0])
+    else:
+        next_days, _, _ = future_trading_days(cur_d, 1)
+        if next_days and next_days[0] not in unique_dates:
+            unique_dates.insert(0, next_days[0])
 
     archive_dates = unique_dates[:MAX_ARCHIVE_DAYS]
     has_live_meeting = cur_d in archive_dates
@@ -1479,7 +1601,7 @@ def get_schedule_state(tw_df):
             banner_msg = f"🟢 今日（{cur_d:%Y/%m/%d}）08:30 盤前晨會簡報已上線！"
     else:
         banner_state = "closed"
-        banner_msg = f"🔴 今日（{cur_d:%Y/%m/%d}）非台股交易日。顯示最近交易日（{archive_dates[0]:%Y/%m/%d}）的盤前晨會簡報。"
+        banner_msg = f"🔴 今日（{cur_d:%Y/%m/%d}）非台股交易日。顯示下一交易日（{archive_dates[0]:%Y/%m/%d}）的盤前晨會簡報。"
 
     return {
         "archive_dates": archive_dates,
@@ -1490,9 +1612,17 @@ def get_schedule_state(tw_df):
         "banner_msg": banner_msg,
     }
 
-def compute_tech_fact_card(df_full, upto_date, label_name):
-    dts = pd.DatetimeIndex(df_full.index).tz_localize(None).date
-    d = df_full[dts <= upto_date].copy()
+def compute_tech_fact_card(df_full, target_trade_date, label_name):
+    """計算盤前晨會技術面事實卡：嚴格取 target_trade_date 之前已收盤的最後一個交易日，量能採用證交所成交金額"""
+    dts = _index_dates(df_full)
+    now = datetime.now(TZ)
+    cur_d = now.date()
+
+    mask = dts < target_trade_date
+    if now.time() < dtime(13, 35):
+        mask = mask & (dts < cur_d)
+
+    d = df_full[mask].copy()
     if len(d) < 30:
         return None
 
@@ -1522,7 +1652,6 @@ def compute_tech_fact_card(df_full, upto_date, label_name):
         rel = "上方" if p_val >= m_val else "下方"
         return f"{m_name} {m_val:,.2f}（位於{rel} {diff_pct:+.2f}%）"
 
-    # 依數值由高至低排列：5MA、10MA、20MA、60MA、240MA、收盤價
     rank_items = [
         ("收盤價", c),
         ("5MA", ma5),
@@ -1543,18 +1672,18 @@ def compute_tech_fact_card(df_full, upto_date, label_name):
 
     vol_cur = float(r_last["Volume"]) if pd.notna(r_last["Volume"]) else 0.0
     vol_prev = float(r_prev["Volume"]) if pd.notna(r_prev["Volume"]) else 0.0
-    vol_ma5 = float(r_last["VolMA5"]) if (pd.notna(r_last["VolMA5"]) and r_last["VolMA5"] > 0) else 1.0
+    vol_ma5 = float(r_last["VolMA5"]) if (pd.notna(r_last["VolMA5"]) and r_last["VolMA5"] > 0) else 0.0
     vol_ratio = vol_cur / vol_ma5 if vol_ma5 > 0 else 0.0
-    if vol_prev > 0:
+    if vol_prev > 0 and vol_cur > 0:
         vol_chg = vol_cur - vol_prev
         vol_chg_pct = (vol_cur / vol_prev - 1.0) * 100.0
-        vol_vs_prev_str = f"較前一交易日 {vol_chg:+,.0f} / {vol_chg_pct:+.2f}%"
+        vol_vs_prev_str = f"較前一交易日 {fmt_tw_amount(vol_chg, signed=True)} / {vol_chg_pct:+.2f}%"
     else:
-        vol_vs_prev_str = "前一交易日量能無資料"
+        vol_vs_prev_str = "前一交易日成交金額無資料"
 
     vol_fact = (
-        f"交易量 {vol_cur:,.0f}（{vol_vs_prev_str}）"
-        f"（五日均量 {vol_ma5:,.0f}，為五日均量的 {vol_ratio:.2f} 倍）"
+        f"成交金額 {fmt_tw_amount(vol_cur)}（{vol_vs_prev_str}）"
+        f"（五日均量 {fmt_tw_amount(vol_ma5)}，為五日均量的 {vol_ratio:.2f} 倍）"
     )
 
     body = abs(c - o)
@@ -1628,118 +1757,215 @@ def compute_tech_fact_card(df_full, upto_date, label_name):
         "levels_fact": levels_fact, "cond_fact": cond_fact,
     }
 
+# ───────────────────────── 升級版新聞擷取與大盤影響力評分引擎 ─────────────────────────
 TOPIC_CLUSTERS = [
-    {"id": "tsmc_semi", "name": "台積電 / 晶圓代工 / 先進封裝", "kw": ["台積", "TSM", "2330", "CoWoS", "晶圓", "2奈米", "先進製程", "費半", "semiconductor", "foundry"]},
-    {"id": "nvda_ai",   "name": "輝達 NVIDIA / AI 伺服器供應鏈", "kw": ["輝達", "NVIDIA", "NVDA", "Blackwell", "GB200", "GB300", "AI伺服器", "鴻海", "廣達", "緯穎", "CSP"]},
-    {"id": "fed_macro", "name": "聯準會利率 / 通膨數據 / 美債匯率", "kw": ["聯準會", "Fed", "降息", "利率", "CPI", "PPI", "非農", "鮑爾", "Powell", "美債", "殖利率", "通膨", "inflation", "匯率", "台幣"]},
-    {"id": "tariff_geo","name": "關稅貿易政策 / 出口管制 / 地緣", "kw": ["關稅", "川普", "Trump", "tariff", "出口管制", "禁令", "晶片法", "制裁", "貿易"]},
-    {"id": "tw_flow",   "name": "台股外資期現貨 / 投信 ETF 籌碼", "kw": ["外資", "投信", "三大法人", "台指期", "融資", "ETF", "0050", "權值股", "加權指數"]},
+    {"id": "policy_risk", "name": "救市政策 / 限空令 / 融資斷頭", "weight": 35,
+     "kw": ["限空令", "禁空令", "國安基金", "金管會", "融資", "維持率", "斷頭", "護盤", "平盤以下", "庫藏股", "央行"]},
+    {"id": "us_market",   "name": "美股四大指數 / 費半 / VIX", "weight": 32,
+     "kw": ["美股", "費半", "費城半導體", "那斯達克", "那指", "道瓊", "標普", "S&P", "VIX", "恐慌指數", "華爾街", "Nasdaq", "SOX"]},
+    {"id": "tsmc_semi",   "name": "台積電 / 晶圓代工 / 先進封裝", "weight": 26,
+     "kw": ["台積電", "台積ADR", "TSM", "2330", "CoWoS", "晶圓", "2奈米", "先進製程", "半導體", "semiconductor", "foundry"]},
+    {"id": "nvda_ai",     "name": "輝達 NVIDIA / AI 供應鏈", "weight": 25,
+     "kw": ["輝達", "NVIDIA", "NVDA", "黃仁勳", "Blackwell", "AI伺服器", "AI股", "鴻海", "廣達", "緯穎", "千金股"]},
+    {"id": "fed_macro",   "name": "聯準會利率 / 通膨 / 美債匯率", "weight": 26,
+     "kw": ["聯準會", "Fed", "升息", "降息", "利率", "CPI", "PPI", "非農", "鮑爾", "Powell", "美債", "殖利率", "通膨", "inflation", "台幣", "匯率"]},
+    {"id": "tariff_geo",  "name": "關稅政策 / 出口管制 / 地緣", "weight": 22,
+     "kw": ["關稅", "川普", "Trump", "tariff", "出口管制", "禁令", "晶片法", "制裁", "貿易戰", "232條款"]},
+    {"id": "tw_flow",     "name": "台股大盤 / 外資期現貨 / 投信籌碼", "weight": 24,
+     "kw": ["加權指數", "台股", "盤前", "外資", "投信", "三大法人", "台指期", "ETF", "權值股", "賣超", "買超"]},
+]
+
+HIGH_IMPACT_WORDS = [
+    "暴跌", "崩跌", "重挫", "狂瀉", "血洗", "飆漲", "大漲", "急彈", "熔斷",
+    "限空令", "禁空令", "國安基金", "維持率", "斷頭", "護盤", "救市",
+    "歷史最大", "史上", "新低", "新高", "升息", "降息", "VIX", "費半",
+    "台積電ADR", "台積ADR", "盤前", "翻黑", "修正區", "熊市",
 ]
 
 def _assign_topic_cluster(title_txt):
     t_up = title_txt.upper()
     for cl in TOPIC_CLUSTERS:
         if any(k.upper() in t_up for k in cl["kw"]):
-            return cl["id"], cl["name"]
-    return "general_mkt", "國際財經與市場焦點"
+            return cl["id"], cl["name"], cl["weight"]
+    return "general_mkt", "國際財經與市場焦點", 8
+
+def _is_noise_news(title_txt):
+    return any(re.search(pat, title_txt) for pat in NEWS_NOISE_PATTERNS)
+
+def _score_news_impact(title_txt, base_weight, pub_dt, now_dt, is_paywall):
+    score = float(base_weight)
+    t_up = title_txt.upper()
+    # 命中高衝擊關鍵字加分
+    for w in HIGH_IMPACT_WORDS:
+        if w.upper() in t_up:
+            score += 7.0
+    # 標題含具體漲跌幅或點數數字加分
+    if re.search(r"\d+(\.\d+)?%|\d{3,4}點|\d+億", title_txt):
+        score += 5.0
+    # 時效性衰減：越接近開盤權重越高
+    if pub_dt is not None:
+        age_hr = max(0.0, (now_dt - pub_dt).total_seconds() / 3600.0)
+        score += max(0.0, 12.0 - age_hr * 0.25)
+    # 付費牆微扣分，讓免費可讀主流媒體在同事件中勝出
+    if is_paywall:
+        score -= 4.0
+    return score
+
+def _title_bigrams(t):
+    clean = re.sub(r"[^\w\u4e00-\u9fff]", "", t.lower())
+    if len(clean) < 2:
+        return {clean}
+    return {clean[i:i + 2] for i in range(len(clean) - 1)}
+
+def _is_similar_event(title_a, title_b, threshold=0.45):
+    ba, bb = _title_bigrams(title_a), _title_bigrams(title_b)
+    if not ba or not bb:
+        return False
+    inter = len(ba & bb)
+    union = len(ba | bb)
+    return (inter / union) >= threshold if union else False
+
+def _parse_rss_pubdt(pub_str):
+    if not pub_str:
+        return None
+    try:
+        dt = parsedate_to_datetime(pub_str)
+        if dt.tzinfo is None:
+            dt = pytz.UTC.localize(dt)
+        return dt.astimezone(TZ)
+    except Exception:
+        return None
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_and_select_top10_news(window_hours, max_count=MAX_NEWS_COUNT):
-    """擷取 10 則白名單新聞標題、媒體、時間與新聞網址（主題分群輪詢平衡）"""
+    """升級版：嚴格時間窗過濾 + 剔除盤中個股雜訊 + 大盤影響力評分 + 相似事件去重"""
+    now_dt = datetime.now(TZ)
+    cutoff_dt = now_dt - timedelta(hours=window_hours)
     days_param = max(2, math.ceil(window_hours / 24.0) + 1)
     raw_candidates = []
     seen_titles = set()
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    # 1. 優先從鉅亨網台股公開 API 抓取真實直連新聞網址
-    try:
-        r_cn = requests.get("https://api.cnyes.com/media/api/v1/newslist/category/tw_stock?limit=15",
-                            headers=headers, timeout=5)
-        if r_cn.status_code == 200:
-            items = r_cn.json().get("items", {}).get("data", [])
-            for it in items[:8]:
-                nid = it.get("newsId")
-                title = str(it.get("title", "")).strip()
-                pub_ts = it.get("publishAt", 0)
-                if nid and title and len(title) >= 8 and title not in seen_titles:
+    # 1. 鉅亨網改抓「頭條(headline)」與「美股(us_stock)」，避免被 tw_stock 個股速報洗版
+    for cat in ("headline", "us_stock"):
+        try:
+            r_cn = requests.get(
+                f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit=15",
+                headers=headers,
+                timeout=5,
+            )
+            if r_cn.status_code == 200:
+                items = r_cn.json().get("items", {}).get("data", [])
+                for it in items:
+                    nid = it.get("newsId")
+                    title = str(it.get("title", "")).strip()
+                    pub_ts = it.get("publishAt", 0)
+                    if not nid or not title or len(title) < 8 or title in seen_titles or _is_noise_news(title):
+                        continue
+                    pub_dt = datetime.fromtimestamp(pub_ts, TZ) if pub_ts else None
+                    if pub_dt and pub_dt < cutoff_dt:
+                        continue
+                    cid, cname, cw = _assign_topic_cluster(title)
+                    if cid == "general_mkt":
+                        continue
                     url = f"https://news.cnyes.com/news/id/{nid}"
-                    pub_str = datetime.fromtimestamp(pub_ts, TZ).strftime("%Y/%m/%d %H:%M") if pub_ts else ""
-                    cid, cname = _assign_topic_cluster(title)
+                    pub_str = pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else ""
+                    score = _score_news_impact(title, cw, pub_dt, now_dt, is_paywall=False)
                     seen_titles.add(title)
                     raw_candidates.append({
                         "source": "鉅亨網", "domain": "cnyes.com", "title": title, "url": url,
-                        "pub": pub_str, "cluster_id": cid, "cluster_name": cname,
-                        "is_paywall": False,
+                        "pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
+                        "is_paywall": False, "score": score,
                     })
-    except Exception:
-        pass
-
-    # 2. 從白名單 Google News RSS 收集新聞網址與標題
-    for src in NEWS_WHITELIST:
-        dom, lang = src["domain"], src["lang"]
-        q_str = f"site:{dom} (台股 OR 台積電 OR 費半 OR 輝達 OR 聯準會 OR 外資 OR 半導體) when:{days_param}d" if lang == "zh" else f"site:{dom} (TSMC OR NVIDIA OR semiconductor OR Fed OR Taiwan) when:{days_param}d"
-        rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q_str)}&hl={'zh-TW' if lang=='zh' else 'en-US'}&gl={'TW' if lang=='zh' else 'US'}"
-        try:
-            r = requests.get(rss_url, headers=headers, timeout=5)
-            if r.status_code != 200:
-                continue
-            root = ET.fromstring(r.content)
-            cnt = 0
-            for item in root.findall(".//item"):
-                if cnt >= 4:
-                    break
-                raw_t = item.find("title")
-                link_el = item.find("link")
-                pub_el = item.find("pubDate")
-                title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
-                link = (link_el.text if link_el is not None else "").strip()
-                if not title or len(title) < 8 or not link or title in seen_titles:
-                    continue
-                if any(b in f"{link} {title}".lower() for b in NEWS_BLACKLIST):
-                    continue
-
-                cid, cname = _assign_topic_cluster(title)
-                seen_titles.add(title)
-                cnt += 1
-                raw_candidates.append({
-                    "source": src["name"], "domain": dom, "title": title, "url": link,
-                    "pub": (pub_el.text if pub_el is not None else "")[:16],
-                    "cluster_id": cid, "cluster_name": cname,
-                    "is_paywall": src["paywall"],
-                })
         except Exception:
             continue
 
-    # 3. 依主題分群輪詢挑選代表新聞（最多 10 則）
-    clusters = {}
-    for c in raw_candidates:
-        clusters.setdefault(c["cluster_id"], []).append(c)
+    # 2. 白名單 Google News RSS：分兩組查詢（大盤政策/美股/籌碼 + 半導體/AI/聯準會），平行加速
+    def _fetch_rss_for_source(src):
+        out_list = []
+        dom, lang = src["domain"], src["lang"]
+        if lang == "zh":
+            queries = [
+                f"site:{dom} (台股 OR 美股 OR 費半 OR 限空令 OR 禁空令 OR 國安基金 OR 融資 OR 盤前) when:{days_param}d",
+                f"site:{dom} (台積電 OR 輝達 OR 聯準會 OR 外資 OR 關稅 OR VIX OR 通膨) when:{days_param}d",
+            ]
+        else:
+            queries = [
+                f"site:{dom} (Taiwan stock OR TSMC OR Philadelphia Semiconductor OR NVIDIA OR Fed OR VIX) when:{days_param}d",
+            ]
+        for q_str in queries:
+            rss_url = (
+                f"https://news.google.com/rss/search?q={urllib.parse.quote(q_str)}"
+                f"&hl={'zh-TW' if lang == 'zh' else 'en-US'}&gl={'TW' if lang == 'zh' else 'US'}"
+            )
+            try:
+                r = requests.get(rss_url, headers=headers, timeout=5)
+                if r.status_code != 200:
+                    continue
+                root = ET.fromstring(r.content)
+                cnt = 0
+                for item in root.findall(".//item"):
+                    if cnt >= 6:
+                        break
+                    raw_t = item.find("title")
+                    link_el = item.find("link")
+                    pub_el = item.find("pubDate")
+                    title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
+                    link = (link_el.text if link_el is not None else "").strip()
+                    if not title or len(title) < 8 or not link or _is_noise_news(title):
+                        continue
+                    if any(b in f"{link} {title}".lower() for b in NEWS_BLACKLIST):
+                        continue
+                    pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
+                    if pub_dt and pub_dt < cutoff_dt:
+                        continue
+                    cid, cname, cw = _assign_topic_cluster(title)
+                    score = _score_news_impact(title, cw, pub_dt, now_dt, is_paywall=src["paywall"])
+                    pub_str = pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else ""
+                    cnt += 1
+                    out_list.append({
+                        "source": src["name"], "domain": dom, "title": title, "url": link,
+                        "pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
+                        "is_paywall": src["paywall"], "score": score,
+                    })
+            except Exception:
+                continue
+        return out_list
 
-    for cid in clusters:
-        clusters[cid] = sorted(clusters[cid], key=lambda x: (x["domain"] != "cnyes.com", x["is_paywall"]))
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        rss_batches = list(ex.map(_fetch_rss_for_source, NEWS_WHITELIST))
+    for batch in rss_batches:
+        for item in batch:
+            if item["title"] not in seen_titles:
+                seen_titles.add(item["title"])
+                raw_candidates.append(item)
 
-    sorted_cids = sorted(clusters.keys(), key=lambda k: (len(clusters[k]), k != "general_mkt"), reverse=True)
-    selected, used_urls = [], set()
+    # 3. 依大盤影響力總分由高到低排序，並進行相似事件去重 + 單一主題上限控管（最多 3 則）
+    raw_candidates.sort(key=lambda x: x["score"], reverse=True)
+    selected = []
+    cluster_counts = {}
 
-    for round_idx in range(3):
-        for cid in sorted_cids:
+    for cand in raw_candidates:
+        if len(selected) >= max_count:
+            break
+        if any(_is_similar_event(cand["title"], s["title"]) for s in selected):
+            continue
+        cid = cand["cluster_id"]
+        if cluster_counts.get(cid, 0) >= 3:
+            continue
+        selected.append(cand)
+        cluster_counts[cid] = cluster_counts.get(cid, 0) + 1
+
+    # 若去重後不足 10 則，放寬主題上限補齊
+    if len(selected) < max_count:
+        for cand in raw_candidates:
             if len(selected) >= max_count:
                 break
-            group = clusters[cid]
-            if round_idx < len(group):
-                rep = group[round_idx]
-                if rep["url"] not in used_urls:
-                    selected.append(rep)
-                    used_urls.add(rep["url"])
-        if len(selected) >= max_count:
-            break
-
-    for c in raw_candidates:
-        if len(selected) >= max_count:
-            break
-        if c["url"] not in used_urls:
-            selected.append(c)
-            used_urls.add(c["url"])
+            if cand in selected:
+                continue
+            if any(_is_similar_event(cand["title"], s["title"], threshold=0.6) for s in selected):
+                continue
+            selected.append(cand)
 
     return selected[:max_count]
 
@@ -1754,7 +1980,6 @@ def build_external_ai_prompt(briefing):
     us = briefing["us"]
     news_list = briefing["news_list"]
 
-    # A. 新聞網址（共 N 則）(主持人提供之晨會內容)
     if news_list:
         news_lines = []
         for idx, n in enumerate(news_list, 1):
@@ -1766,8 +1991,13 @@ def build_external_ai_prompt(briefing):
     else:
         news_sec = "1. （目前時間窗內未擷取到新聞網址）"
 
-    # C. 籌碼面欄位格式化（含融資融券五日平均與外資期貨未平倉今日變化量）
     if mg.get("ok"):
+        m_pct = mg.get("margin_chg_pct")
+        if m_pct is not None:
+            m_pct_txt = f"增加 {abs(m_pct):.2f}%" if m_pct >= 0 else f"減少 {abs(m_pct):.2f}%"
+            m_pct_part = f"，變動幅度：{m_pct_txt}"
+        else:
+            m_pct_part = ""
         m_avg_str = (
             f"｜五日平均餘額 {mg5['m_bal_avg']:,.2f} 億、五日平均增減 {mg5['m_chg_avg']:+.2f} 億"
             if mg5.get("m_bal_avg") is not None else ""
@@ -1778,11 +2008,11 @@ def build_external_ai_prompt(briefing):
         )
         maint_part = f"｜大盤維持率 {mg['maint_ratio']:.1f}%" if mg.get("maint_ratio") is not None else ""
         margin_line = (
-            f"- 融資餘額：{mg['margin_yi']:,.2f} 億（日增減 {mg['margin_chg_yi']:+.2f} 億{m_avg_str}{maint_part}）｜"
+            f"- 融資餘額：{mg['margin_yi']:,.2f} 億（日增減 {mg['margin_chg_yi']:+.2f} 億{m_pct_part}{m_avg_str}{maint_part}）｜"
             f"融券：{mg['short_lots']:,d} 張（日增減 {mg['short_chg_lots']:+,d} 張{s_avg_str}）"
         )
     else:
-        margin_line = "- 融資餘額：未取得（日增減：未取得｜五日平均：未取得）｜融券：未取得（日增減：未取得｜五日平均：未取得）"
+        margin_line = "- 融資餘額：未取得（日增減：未取得｜變動幅度：未取得｜五日平均：未取得）｜融券：未取得（日增減：未取得｜五日平均：未取得）"
 
     fx_oi_str = op.get("fx_label", "未取得")
 
@@ -2016,11 +2246,11 @@ def briefing_page():
     with st.container(key="vote_card"):
         st.markdown(
             "<div class='fl-h'>晨會"
-            "<small>08:30 盤前簡報 & 一鍵問問 AI（自動彙整 10 則白名單新聞網址、上市籌碼、隔夜美股與大盤技術面數據）</small></div>",
+            "<small>08:30 盤前簡報 & 一鍵問問 AI（自動彙整 10 則高影響力白名單新聞、上市籌碼、隔夜美股與大盤技術面數據）</small></div>",
             unsafe_allow_html=True,
         )
-        with st.spinner("正在載入晨會簡報、籌碼與最新新聞…"):
-            tw_df = load_daily(INDEX_TICKER)
+        with st.spinner("正在載入晨會簡報、證交所官方日線與成交金額、籌碼與高影響力新聞…"):
+            tw_df = load_taiex_daily_verified()
             flows_all = last_15_flows()
 
         if tw_df.empty:
@@ -2042,14 +2272,16 @@ def briefing_page():
             archive_dates,
             format_func=lambda d: f"{d:%Y/%m/%d}（週{WD[d.weekday()]}）",
         )
-        win_hr = c2.selectbox("📰 新聞擷取時間窗（小時）", [24, 36, 48, 72], index=1)
+        # 週一預設 68 小時（涵蓋上週五 13:30 收盤至週一盤前），平日預設 36 小時
+        default_win_idx = 3 if sel_d.weekday() == 0 else 1
+        win_hr = c2.selectbox("📰 新聞擷取時間窗（小時）", [24, 36, 48, 68, 72], index=default_win_idx)
 
         tw_card = compute_tech_fact_card(tw_df, sel_d, "加權指數 (^TWII)")
         if not tw_card:
             st.warning("所選日期的歷史資料不足以計算技術指標。")
             return
 
-        sub_flows = [x for x in flows_all if x["dt"] <= sel_d] or flows_all
+        sub_flows = [x for x in flows_all if x["dt"] < sel_d] or flows_all
         if sub_flows:
             f_last = sub_flows[-1]
             f1 = f_last["外資"] / 1e8
@@ -2063,7 +2295,6 @@ def briefing_page():
             f1 = t1 = z1 = f5 = f10 = t5 = 0.0
             ref_ymd = sel_d.strftime("%Y%m%d")
 
-        # 計算近 5 日融資融券平均餘額與平均增減
         recent_5 = sub_flows[-5:] if sub_flows else []
         m_bals_5 = [x["融資餘額"] for x in recent_5 if x.get("融資餘額") is not None]
         m_chgs_5 = [x["融資"] for x in recent_5 if x.get("融資") is not None]
