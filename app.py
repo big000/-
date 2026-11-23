@@ -94,7 +94,7 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
   opacity:1!important;
 }
 
-/* 數字輸入框、文字輸入框與下拉選單：徹底鎖定深色底＋純白粗體字（修正白底白字問題） */
+/* 數字輸入框、文字輸入框與下拉選單：徹底鎖定深色底＋純白粗體字 */
 .st-key-vote_card [data-baseweb=input],
 .st-key-vote_card [data-baseweb=base-input],
 .st-key-strat_card [data-baseweb=input],
@@ -1998,21 +1998,24 @@ def _parse_rss_pubdt(pub_str):
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
-    """自動鎖定「上一次晨會 08:30 ～ 本次晨會 08:30」區間的新聞"""
+    """自動鎖定「上一次晨會 08:30 ～ 本次晨會 08:30」區間的新聞（含獨立政策救市通道）"""
     start_dt = datetime.fromisoformat(start_iso)
     end_dt = datetime.fromisoformat(end_iso)
     after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
     before_str = (end_dt.date() + timedelta(days=1)).strftime("%Y-%m-%d")
+    start_ts = int(start_dt.timestamp())
+    end_ts = int(end_dt.timestamp())
 
     raw_candidates = []
     seen_titles = set()
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    # 1. 鉅亨網頭條與美股
-    for cat in ("headline", "us_stock"):
+    # 1. 鉅亨網 API：直接帶入 startAt / endAt 鎖定兩次晨會區間，避免盤中被最新新聞洗掉
+    for cat in ("headline", "tw_stock", "us_stock"):
         try:
             r_cn = requests.get(
-                f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit=20",
+                f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}",
+                params={"startAt": start_ts, "endAt": end_ts, "limit": 30},
                 headers=headers,
                 timeout=5,
             )
@@ -2042,65 +2045,74 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
         except Exception:
             continue
 
-    # 2. 白名單 Google News RSS（改用 after / before 精準鎖定兩次晨會區間）
-    def _fetch_rss_for_source(src):
+    # 2. 專屬「政策／救市／融資維持率」與「美股／宏觀」高優先通道
+    zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
+    policy_queries = [
+        f"({zh_sites}) (維持率 OR 限空令 OR 禁空令 OR 國安基金 OR 金管會 OR 證交所 OR 斷頭) after:{after_str} before:{before_str}",
+        f"({zh_sites}) (費半 OR 台積電ADR OR 輝達 OR VIX OR 聯準會 OR 升息 OR 降息) after:{after_str} before:{before_str}",
+    ]
+
+    def _parse_rss_query(q_str, src_name, dom, lang, is_paywall, limit_n=12):
         out_list = []
-        dom, lang = src["domain"], src["lang"]
-        if lang == "zh":
-            queries = [
-                f"site:{dom} (台股 OR 美股 OR 費半 OR 限空令 OR 禁空令 OR 國安基金 OR 融資 OR 盤前) after:{after_str} before:{before_str}",
-                f"site:{dom} (台積電 OR 輝達 OR 聯準會 OR 外資 OR 關稅 OR VIX OR 通膨) after:{after_str} before:{before_str}",
-            ]
-        else:
-            queries = [
-                f"site:{dom} (Taiwan stock OR TSMC OR Philadelphia Semiconductor OR NVIDIA OR Fed OR VIX) after:{after_str} before:{before_str}",
-            ]
-        for q_str in queries:
-            rss_url = (
-                f"https://news.google.com/rss/search?q={urllib.parse.quote(q_str)}"
-                f"&hl={'zh-TW' if lang == 'zh' else 'en-US'}&gl={'TW' if lang == 'zh' else 'US'}"
-            )
-            try:
-                r = requests.get(rss_url, headers=headers, timeout=5)
-                if r.status_code != 200:
+        rss_url = (
+            f"https://news.google.com/rss/search?q={urllib.parse.quote(q_str)}"
+            f"&hl={'zh-TW' if lang == 'zh' else 'en-US'}&gl={'TW' if lang == 'zh' else 'US'}"
+        )
+        try:
+            r = requests.get(rss_url, headers=headers, timeout=5)
+            if r.status_code != 200:
+                return out_list
+            root = ET.fromstring(r.content)
+            cnt = 0
+            for item in root.findall(".//item"):
+                if cnt >= limit_n:
+                    break
+                raw_t = item.find("title")
+                link_el = item.find("link")
+                pub_el = item.find("pubDate")
+                src_el = item.find("source")
+                title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
+                link = (link_el.text if link_el is not None else "").strip()
+                if not title or len(title) < 8 or not link or _is_noise_news(title):
                     continue
-                root = ET.fromstring(r.content)
-                cnt = 0
-                for item in root.findall(".//item"):
-                    if cnt >= 6:
-                        break
-                    raw_t = item.find("title")
-                    link_el = item.find("link")
-                    pub_el = item.find("pubDate")
-                    title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
-                    link = (link_el.text if link_el is not None else "").strip()
-                    if not title or len(title) < 8 or not link or _is_noise_news(title):
-                        continue
-                    if any(b in f"{link} {title}".lower() for b in NEWS_BLACKLIST):
-                        continue
-                    pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
-                    if pub_dt and not (start_dt <= pub_dt <= end_dt):
-                        continue
-                    cid, cname, cw = _assign_topic_cluster(title)
-                    score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=src["paywall"])
-                    pub_str = pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else ""
-                    cnt += 1
-                    out_list.append({
-                        "source": src["name"], "domain": dom, "title": title, "url": link,
-                        "pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
-                        "is_paywall": src["paywall"], "score": score,
-                    })
-            except Exception:
-                continue
+                if any(b in f"{link} {title}".lower() for b in NEWS_BLACKLIST):
+                    continue
+                pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
+                if pub_dt and not (start_dt <= pub_dt <= end_dt):
+                    continue
+                cid, cname, cw = _assign_topic_cluster(title)
+                score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=is_paywall)
+                pub_str = pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else ""
+                real_src = (src_el.text.strip() if (src_el is not None and src_el.text) else src_name)
+                cnt += 1
+                out_list.append({
+                    "source": real_src, "domain": dom, "title": title, "url": link,
+                    "pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
+                    "is_paywall": is_paywall, "score": score,
+                })
+        except Exception:
+            pass
         return out_list
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        rss_batches = list(ex.map(_fetch_rss_for_source, NEWS_WHITELIST))
-    for batch in rss_batches:
-        for item in batch:
-            if item["title"] not in seen_titles:
-                seen_titles.add(item["title"])
-                raw_candidates.append(item)
+    # 3. 平行執行：專屬高優先通道 + 各白名單媒體常規查詢
+    tasks = []
+    for pq in policy_queries:
+        tasks.append((pq, "財經媒體", "zh_whitelist", "zh", False, 15))
+    for src in NEWS_WHITELIST:
+        dom, lang = src["domain"], src["lang"]
+        if lang == "zh":
+            q = f"site:{dom} (台股 OR 美股 OR 盤前 OR 外資 OR 台積電 OR 融資) after:{after_str} before:{before_str}"
+        else:
+            q = f"site:{dom} (Taiwan stock OR TSMC OR Philadelphia Semiconductor OR NVIDIA OR Fed OR VIX) after:{after_str} before:{before_str}"
+        tasks.append((q, src["name"], dom, lang, src["paywall"], 10))
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = [ex.submit(_parse_rss_query, *t) for t in tasks]
+        for fut in futs:
+            for item in fut.result():
+                if item["title"] not in seen_titles:
+                    seen_titles.add(item["title"])
+                    raw_candidates.append(item)
 
     raw_candidates.sort(key=lambda x: x["score"], reverse=True)
     selected = []
