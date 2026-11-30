@@ -1079,28 +1079,44 @@ DAILY_LINE_JS = (
 )
 
 INTRA_JS = (
-    'chart=mk({handleScroll:false,handleScale:false,timeScale:{visible:false,fixLeftEdge:true,fixRightEdge:true},'
-    'rightPriceScale:{borderColor:"#1f1f26",scaleMargins:{top:.1,bottom:.12}}});'
+    'chart=mk({handleScroll:false,handleScale:false,'
+    'localization:{timeFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);return pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())}return String(t)}},'
+    'timeScale:{visible:true,borderColor:"#1f1f26",timeVisible:true,secondsVisible:false,fixLeftEdge:true,fixRightEdge:true,rightOffset:0,'
+    'tickMarkFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);return pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())}return String(t)}},'
+    'rightPriceScale:{borderColor:"#1f1f26",scaleMargins:{top:.08,bottom:.08}}});'
     'const s=chart.addBaselineSeries({baseValue:{type:"price",price:0},topLineColor:UP,topFillColor1:"rgba(255,77,90,.38)",topFillColor2:"rgba(255,77,90,.03)",'
     'bottomLineColor:DN,bottomFillColor1:"rgba(34,197,94,.03)",bottomFillColor2:"rgba(34,197,94,.38)",lineWidth:2,priceLineVisible:false,'
     'priceFormat:{type:"custom",minMove:__MM__,formatter:v=>(D.prev+v).toLocaleString("en",{minimumFractionDigits:__DEC__,maximumFractionDigits:__DEC__})},'
-    'autoscaleInfoProvider:o=>{const r=o(),m=r?Math.max(Math.abs(r.priceRange.minValue),Math.abs(r.priceRange.maxValue),__FLOOR__):__FLOOR__*2.5;return{priceRange:{minValue:-m,maxValue:m}}}});'
+    'autoscaleInfoProvider:o=>{const r=o();if(!r||!r.priceRange)return{priceRange:{minValue:-__FLOOR__,maxValue:__FLOOR__}};'
+    'let hi=Math.max(r.priceRange.maxValue,0),lo=Math.min(r.priceRange.minValue,0),sp=hi-lo;'
+    'if(sp<__FLOOR__){const mid=(hi+lo)/2;hi=mid+__FLOOR__/2;lo=mid-__FLOOR__/2;sp=__FLOOR__;}'
+    'const padY=sp*0.08;return{priceRange:{minValue:lo-padY,maxValue:hi+padY}}}});'
     'const have={};D.pts.forEach(p=>have[p[0]]=p);'
-    's.setData(D.all.map(t=>have[t]?{time:t,value:have[t][1]}:{time:t}));'
+    's.setData(D.pts.map(p=>({time:p[0],value:p[1]})));'
     's.createPriceLine({price:0,color:"rgba(255,255,255,.6)",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"昨收 "+f2(D.prev)});'
     'chart.timeScale().fitContent();'
-    'const cv=document.getElementById("cv"),dpr=window.devicePixelRatio||1;'
-    'function redraw(){const w=el.clientWidth;cv.width=w*dpr;cv.height=H*dpr;cv.style.width=w+"px";cv.style.height=H+"px";'
-    'const g=cv.getContext("2d");g.scale(dpr,dpr);g.font="11px sans-serif";g.textAlign="center";'
-    'D.grid.forEach(t=>{const x=chart.timeScale().timeToCoordinate(t);if(x==null)return;const hr=t%3600===0,d=new Date(t*1000);'
-    'g.strokeStyle=hr?"rgba(255,255,255,.30)":"rgba(255,255,255,.10)";g.lineWidth=hr?1.8:.8;g.beginPath();g.moveTo(x,0);g.lineTo(x,H-20);g.stroke();'
-    'g.fillStyle=hr?"#cfcfd8":"#7d7d8a";g.fillText(pad(d.getUTCHours())+":"+pad(d.getUTCMinutes()),x,H-5)})}'
-    'chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);setTimeout(redraw,80);setTimeout(redraw,400);'
+    'window.redraw=()=>{chart.timeScale().fitContent()};'
+    'setTimeout(()=>chart.timeScale().fitContent(),80);'
     'function show(t){const p=have[t]||D.pts[D.pts.length-1];if(!p){lg.textContent="尚無資料";return}'
-    'const ch=p[1],pc=ch/D.prev*100,c=ch>=0?UP:DN,s=ch>=0?"+":"",d=new Date(p[0]*1000);'
-    'lg.innerHTML=`<b style="color:#fff">${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}</b> 價格 <b style="color:${c}">${f2(p[2])}</b> <span style="color:${c}">${s}${f2(ch)} (${s}${pc.toFixed(2)}%)</span> 昨收 ${f2(D.prev)}`}'
-    'chart.subscribeCrosshairMove(q=>show(q.time));show();</script>'
+    'const ch=p[1],pc=ch/D.prev*100,c=ch>=0?UP:DN,sg=ch>=0?"+":"",d=new Date(p[0]*1000);'
+    'lg.innerHTML=`<b style="color:#fff">${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}</b> 價格 <b style="color:${c}">${f2(p[2])}</b> <span style="color:${c}">${sg}${f2(ch)} (${sg}${pc.toFixed(2)}%)</span> 昨收 ${f2(D.prev)}`}'
+    'chart.subscribeCrosshairMove(q=>show(tkey(q.time)));show();</script>'
 )
+
+def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, dur_min=270, grid_sec=1800):
+    off = 8 * 3600
+    d_clean = d.dropna(subset=["Close"]).sort_index()
+    d_clean = d_clean[~d_clean.index.duplicated(keep="last")]
+    pts, seen = [], set()
+    for t, c in d_clean.Close.items():
+        ts = int(t.timestamp()) + off
+        if ts in seen:
+            continue
+        seen.add(ts)
+        pts.append([ts, round(float(c) - float(prev), 4), round(float(c), 2)])
+    data = dict(pts=pts, prev=float(prev))
+    js = INTRA_JS.replace("__FLOOR__", str(floor)).replace("__DEC__", str(dec)).replace("__MM__", str(mm))
+    return (BASE + js).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
 
 def daily_html(df, h=390, n=130, is_amount=False):
     d = df.copy()
