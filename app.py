@@ -2979,20 +2979,26 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
       <div class="field-mini">
-        <label>停損 % (0=不設)</label>
-        <input type="number" id="inSL" class="inp" value="5" min="0" max="50" step="0.5" style="width:78px;" />
+      <div class="field-mini">
+        <label>停損價 (優先)</label>
+        <input type="number" id="inSLPrice" class="inp" placeholder="留空用%" min="0" step="0.05" style="width:86px;" />
       </div>
       <div class="field-mini">
-        <label>停利 % (0=不設)</label>
-        <input type="number" id="inTP" class="inp" value="15" min="0" max="200" step="1" style="width:78px;" />
+        <label>停損 %</label>
+        <input type="number" id="inSL" class="inp" value="5" min="0" max="50" step="0.5" style="width:66px;" />
       </div>
-    </div>
-    <div class="order-row" style="margin-bottom:0;">
-      <button class="pill-btn long" onclick="placeOrder('long')" style="flex:1;justify-content:center;padding:9px;">🔥 買進 / 加碼 (B)</button>
-      <button class="pill-btn short" onclick="placeOrder('short')" style="flex:1;justify-content:center;padding:9px;">❄️ 放空 / 加碼 (S)</button>
-      <button class="pill-btn close" id="btnClose" onclick="closePosition('手動平倉')" style="flex:1;justify-content:center;padding:9px;" disabled>⚡ 全部平倉 (C)</button>
-    </div>
-  </div>
+      <div class="field-mini">
+        <label>停利價 (優先)</label>
+        <input type="number" id="inTPPrice" class="inp" placeholder="留空用%" min="0" step="0.05" style="width:86px;" />
+      </div>
+      <div class="field-mini">
+        <label>停利 %</label>
+        <input type="number" id="inTP" class="inp" value="15" min="0" max="200" step="1" style="width:66px;" />
+      </div>
+      <div class="field-mini">
+        <label>&nbsp;</label>
+        <button class="pill-btn" id="btnApplySLTP" onclick="applySLTP()" disabled title="持倉中直接更新停損/停利價線">🎯 更新價線</button>
+      </div>
 
   <div class="cp-box">
     <div class="cp-title">
