@@ -2760,7 +2760,6 @@ def briefing_page():
                     unsafe_allow_html=True,
                 )
 # ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
-  # ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
 PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -2843,6 +2842,12 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .order-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 9px; }
   .field-mini { display: flex; flex-direction: column; gap: 3px; }
   .field-mini label { font-size: .72rem; color: var(--muted); font-weight: 700; }
+  .field-mini .inp { width: 100% !important; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 9px; }
+  .grid-alloc { display: grid; grid-template-columns: 1fr 1.8fr; gap: 10px; align-items: end; margin-bottom: 9px; }
+  .grid-alloc-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .grid-sltp { display: grid; grid-template-columns: 1.15fr 0.85fr 1.15fr 0.85fr 1.1fr; gap: 8px; align-items: end; margin-bottom: 10px; }
+  .grid-3 .pill-btn, .grid-alloc-btns .pill-btn, .grid-sltp .pill-btn { width: 100%; justify-content: center; }
 
   .maint-wrap { margin-top: 8px; background: #100c17; border: 1px solid #382d4f; border-radius: 9px; padding: 8px 10px; }
   .maint-track { height: 9px; background: #261e36; border-radius: 99px; overflow: hidden; margin-top: 5px; }
@@ -2959,46 +2964,55 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
       <span>🎯 下單與資金配置控制台</span>
       <span id="estCostTxt" style="font-size:.76rem;color:#c7c1dc;font-weight:600;">預估自備款：—</span>
     </div>
-    <div class="order-row">
+
+    <div class="grid-3">
       <button class="pill-btn active" id="modeCash" onclick="setTradeMode('cash')">💵 現股做多 (1x)</button>
       <button class="pill-btn" id="modeMargin" onclick="setTradeMode('margin')">⚡ 融資做多 (2.5x・6成)</button>
       <button class="pill-btn" id="modeShort" onclick="setTradeMode('short')">❄️ 融券放空 (9成保證金)</button>
     </div>
-    <div class="order-row">
+
+    <div class="grid-alloc">
       <div class="field-mini">
         <label>張數 (1張=1000股)</label>
-        <input type="number" id="inQty" class="inp" value="1" min="1" max="9999" step="1" style="width:84px;" oninput="updateEstCost()" />
+        <input type="number" id="inQty" class="inp" value="1" min="1" max="9999" step="1" oninput="updateEstCost()" />
       </div>
       <div class="field-mini">
         <label>快速資金配置</label>
-        <div class="grp">
+        <div class="grid-alloc-btns">
           <button class="pill-btn" onclick="allocPct(0.25)">25%</button>
           <button class="pill-btn" onclick="allocPct(0.50)">50%</button>
           <button class="pill-btn" onclick="allocPct(0.75)">75%</button>
           <button class="pill-btn" onclick="allocPct(1.00)">All-in</button>
         </div>
       </div>
-      <div class="field-mini">
+    </div>
+
+    <div class="grid-sltp">
       <div class="field-mini">
         <label>停損價 (優先)</label>
-        <input type="number" id="inSLPrice" class="inp" placeholder="留空用%" min="0" step="0.05" style="width:86px;" />
+        <input type="number" id="inSLPrice" class="inp" placeholder="留空用%" min="0" step="0.05" />
       </div>
       <div class="field-mini">
         <label>停損 %</label>
-        <input type="number" id="inSL" class="inp" value="5" min="0" max="50" step="0.5" style="width:66px;" />
+        <input type="number" id="inSL" class="inp" value="5" min="0" max="50" step="0.5" />
       </div>
       <div class="field-mini">
         <label>停利價 (優先)</label>
-        <input type="number" id="inTPPrice" class="inp" placeholder="留空用%" min="0" step="0.05" style="width:86px;" />
+        <input type="number" id="inTPPrice" class="inp" placeholder="留空用%" min="0" step="0.05" />
       </div>
       <div class="field-mini">
         <label>停利 %</label>
-        <input type="number" id="inTP" class="inp" value="15" min="0" max="200" step="1" style="width:66px;" />
+        <input type="number" id="inTP" class="inp" value="15" min="0" max="200" step="1" />
       </div>
-      <div class="field-mini">
-        <label>&nbsp;</label>
-        <button class="pill-btn" id="btnApplySLTP" onclick="applySLTP()" disabled title="持倉中直接更新停損/停利價線">🎯 更新價線</button>
-      </div>
+      <button class="pill-btn" id="btnApplySLTP" onclick="applySLTP()" disabled title="持倉中直接更新停損/停利價線" style="height:33px;">🎯 更新價線</button>
+    </div>
+
+    <div class="grid-3" style="margin-bottom:0;">
+      <button class="pill-btn long" onclick="placeOrder('long')" style="padding:9px;">🔥 買進 / 加碼 (B)</button>
+      <button class="pill-btn short" onclick="placeOrder('short')" style="padding:9px;">❄️ 放空 / 加碼 (S)</button>
+      <button class="pill-btn close" id="btnClose" onclick="closePosition('手動平倉')" style="padding:9px;" disabled>⚡ 全部平倉 (C)</button>
+    </div>
+  </div>
 
   <div class="cp-box">
     <div class="cp-title">
@@ -3219,7 +3233,22 @@ function renderOneChart(bars, cs, vs, maSer, chart, legendId, quoteId, isStock) 
   }
   const n = bars.length; chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 55), to: n + 3 });
   const last = bars[n - 1], prev = n > 1 ? bars[n - 2] : last, chg = last.close - prev.close, pct = prev.close ? (chg / prev.close * 100) : 0, c = chg >= 0 ? UP : DN;
-  document.getElementById(quoteId).innerHTML = `<span style="color:${c}">${fmtP(last.close)} (${chg>=0?'+':''}${pct.toFixed(2)}%)</span>`;
+
+  if (isStock) {
+    if (G.pos) {
+      const mkt = last.close * G.pos.qty * 1000, ent = G.pos.avgPrice * G.pos.qty * 1000;
+      const unPnl = G.pos.dir === 'long' ? (mkt - ent) : (ent - mkt);
+      const unPct = G.pos.ownCap > 0 ? (unPnl / G.pos.ownCap * 100) : 0;
+      const uc = unPct >= 0 ? UP : DN;
+      document.getElementById(quoteId).innerHTML =
+        `<span style="color:${uc}">未實現損益 ${unPct >= 0 ? '+' : ''}${unPct.toFixed(2)}%</span>`;
+    } else {
+      document.getElementById(quoteId).innerHTML = `<span style="color:var(--muted)">空手 (0.00%)</span>`;
+    }
+  } else {
+    document.getElementById(quoteId).innerHTML =
+      `<span style="color:${c}">${fmtP(last.close)} (${chg>=0?'+':''}${pct.toFixed(2)}%)</span>`;
+  }
 
   const meta = { bars, idxMap, timeToRel, maMaps, legendId, blind };
   chartMeta[isStock ? 'stk' : 'idx'] = meta;
@@ -3252,6 +3281,8 @@ function startNewRound() {
   G.totalFeeTax = 0; G.totalCreditCost = 0; G.pos = null; G.trades = []; G.markers = [];
 
   document.getElementById('resultBanner').style.display = 'none';
+  document.getElementById('inSLPrice').value = '';
+  document.getElementById('inTPPrice').value = '';
   document.getElementById('eventFeed').innerHTML = '';
   logEvent(`🎲 新開一局！初始資金 ${fmtN(G.initCap)} 元，預計推演 ${G.roundLen} 個交易日。請結合左側大盤與右側個股 K 線決定進場配置！`);
   setTradeMode('cash'); renderBothCharts(); refreshHUD(); renderTradeLog();
@@ -3279,6 +3310,7 @@ function updateEstCost() {
   const p = getCurPrice(), q = Math.max(1, parseInt(document.getElementById('inQty').value, 10) || 1); if (!p) return;
   document.getElementById('estCostTxt').textContent = `預估需自備款：${fmtN(unitCashRequired(p, G.mode) * q)} 元（可用 ${fmtN(G.cash)} 元）`;
 }
+
 function calcSLTP(dir, basePrice) {
   const slPxIn = parseFloat(document.getElementById('inSLPrice').value);
   const tpPxIn = parseFloat(document.getElementById('inTPPrice').value);
@@ -3301,12 +3333,11 @@ function applySLTP() {
   logEvent(`🎯 已更新停損/停利線：停損 <b>${slPrice ? fmtP(slPrice) : '無'}</b> ｜ 停利 <b>${tpPrice ? fmtP(tpPrice) : '無'}</b>`);
   renderBothCharts(); refreshHUD();
 }
+
 function placeOrder(dir) {
   if (!G.active || G.finished) return;
   const bar = alignedStk[G.curIdx], p = bar.close;
   const qty = Math.max(1, parseInt(document.getElementById('inQty').value, 10) || 1);
-  const slPct = Math.max(0, parseFloat(document.getElementById('inSL').value) || 0) / 100;
-  const tpPct = Math.max(0, parseFloat(document.getElementById('inTP').value) || 0) / 100;
   const useMode = dir === 'short' ? 'short' : (G.mode === 'margin' ? 'margin' : 'cash');
   if (G.pos && G.pos.dir !== dir) closePosition('反手平倉');
 
@@ -3322,18 +3353,18 @@ function placeOrder(dir) {
 
   G.cash -= cashNeed; G.totalFeeTax += (fee + entryTax); G.totalCreditCost += bFee;
   if (!G.pos) {
+    const { slPrice, tpPrice } = calcSLTP(dir, p);
     G.pos = {
       dir, mode: useMode, qty, avgPrice: p, ownCap, loan, entryIdx: G.curIdx, entryDate: bar.time,
-      entryFeeTax: fee + entryTax, entryCredit: bFee,
-      slPrice: slPct > 0 ? (dir === 'long' ? p * (1 - slPct) : p * (1 + slPct)) : null,
-      tpPrice: tpPct > 0 ? (dir === 'long' ? p * (1 + tpPct) : p * (1 - tpPct)) : null
+      entryFeeTax: fee + entryTax, entryCredit: bFee, slPrice, tpPrice
     };
   } else {
     const newQty = G.pos.qty + qty;
     G.pos.avgPrice = (G.pos.avgPrice * G.pos.qty + p * qty) / newQty; G.pos.qty = newQty;
     G.pos.ownCap += ownCap; G.pos.loan += loan; G.pos.entryFeeTax += (fee + entryTax); G.pos.entryCredit += bFee;
-    if (slPct > 0) G.pos.slPrice = dir === 'long' ? G.pos.avgPrice * (1 - slPct) : G.pos.avgPrice * (1 + slPct);
-    if (tpPct > 0) G.pos.tpPrice = dir === 'long' ? G.pos.avgPrice * (1 + tpPct) : G.pos.avgPrice * (1 - tpPct);
+    const { slPrice, tpPrice } = calcSLTP(dir, G.pos.avgPrice);
+    if (slPrice !== null) G.pos.slPrice = slPrice;
+    if (tpPrice !== null) G.pos.tpPrice = tpPrice;
   }
   const modeLbl = useMode === 'margin' ? '融資多' : (useMode === 'short' ? '融券空' : '現股多');
   G.markers.push({ time: bar.time, position: dir === 'long' ? 'belowBar' : 'aboveBar', color: dir === 'long' ? UP : '#38bdf8', shape: dir === 'long' ? 'arrowUp' : 'arrowDown', text: `${dir==='long'?'🔥':'❄️'}${qty}張` });
@@ -3444,6 +3475,7 @@ function refreshHUD() {
     document.getElementById('hudUnpnl').innerHTML = `均價 ${fmtP(pos.avgPrice)}｜<b class="${unPnl>=0?'up-txt':'dn-txt'}">${fmtN(unPnl)} (${unPct>=0?'+':''}${unPct.toFixed(2)}%)</b>`;
     document.getElementById('hudPosCard').className = `hud-card ${unPnl>=0?'up':'dn'}`;
     document.getElementById('btnClose').disabled = false;
+    document.getElementById('btnApplySLTP').disabled = false;
     document.getElementById('sltpStatus').textContent = `停損：${pos.slPrice ? fmtP(pos.slPrice) : '無'} ｜ 停利：${pos.tpPrice ? fmtP(pos.tpPrice) : '無'}`;
     const mf = document.getElementById('maintFill'), mv = document.getElementById('maintVal');
     if (pos.mode === 'margin' && pos.loan > 0) {
@@ -3456,6 +3488,7 @@ function refreshHUD() {
   } else {
     document.getElementById('hudPos').textContent = '空手'; document.getElementById('hudUnpnl').textContent = '等待進場機會';
     document.getElementById('hudPosCard').className = 'hud-card'; document.getElementById('btnClose').disabled = true;
+    document.getElementById('btnApplySLTP').disabled = true;
     document.getElementById('sltpStatus').textContent = '停損/停利：未持倉';
     document.getElementById('maintVal').textContent = '無信用部位（安全）'; document.getElementById('maintVal').style.color = '#86efac';
     document.getElementById('maintFill').style.width = '100%'; document.getElementById('maintFill').className = 'maint-fill';
