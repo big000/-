@@ -3279,7 +3279,28 @@ function updateEstCost() {
   const p = getCurPrice(), q = Math.max(1, parseInt(document.getElementById('inQty').value, 10) || 1); if (!p) return;
   document.getElementById('estCostTxt').textContent = `預估需自備款：${fmtN(unitCashRequired(p, G.mode) * q)} 元（可用 ${fmtN(G.cash)} 元）`;
 }
+function calcSLTP(dir, basePrice) {
+  const slPxIn = parseFloat(document.getElementById('inSLPrice').value);
+  const tpPxIn = parseFloat(document.getElementById('inTPPrice').value);
+  const slPct = Math.max(0, parseFloat(document.getElementById('inSL').value) || 0) / 100;
+  const tpPct = Math.max(0, parseFloat(document.getElementById('inTP').value) || 0) / 100;
+  const slPrice = (Number.isFinite(slPxIn) && slPxIn > 0)
+    ? slPxIn
+    : (slPct > 0 ? (dir === 'long' ? basePrice * (1 - slPct) : basePrice * (1 + slPct)) : null);
+  const tpPrice = (Number.isFinite(tpPxIn) && tpPxIn > 0)
+    ? tpPxIn
+    : (tpPct > 0 ? (dir === 'long' ? basePrice * (1 + tpPct) : basePrice * (1 - tpPct)) : null);
+  return { slPrice, tpPrice };
+}
 
+function applySLTP() {
+  if (!G.pos || !G.active || G.finished) return;
+  const { slPrice, tpPrice } = calcSLTP(G.pos.dir, G.pos.avgPrice);
+  G.pos.slPrice = slPrice;
+  G.pos.tpPrice = tpPrice;
+  logEvent(`🎯 已更新停損/停利線：停損 <b>${slPrice ? fmtP(slPrice) : '無'}</b> ｜ 停利 <b>${tpPrice ? fmtP(tpPrice) : '無'}</b>`);
+  renderBothCharts(); refreshHUD();
+}
 function placeOrder(dir) {
   if (!G.active || G.finished) return;
   const bar = alignedStk[G.curIdx], p = bar.close;
