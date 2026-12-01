@@ -2760,6 +2760,7 @@ def briefing_page():
                     unsafe_allow_html=True,
                 )
 # ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
+  # ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
 PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -3033,6 +3034,8 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 <script>
 const BUILTIN_DATA = __INIT_DATA__;
 const UP = '#ff4d5a', DN = '#22c55e', GOLD = '#FFC83D';
+const MA_COLS = { 5: '#fbbf24', 10: '#60a5fa', 20: '#c084fc', 60: '#34d399', 240: '#f472b6' };
+const chartMeta = { idx: null, stk: null };
 
 let rawIdxBars = [], rawStkBars = [], rawStkName = '00631L.TW', rawIdxName = '加權指數 (^TWII)';
 let alignedIdx = [], alignedStk = [];
@@ -3134,16 +3137,13 @@ function makeSingleChart(containerId) {
     crosshair: { mode: 0 }, rightPriceScale: { borderColor: '#241c33' }, timeScale: { borderColor: '#241c33', rightOffset: 4 }
   });
   const cs = ch.addCandlestickSeries({ upColor: UP, downColor: DN, borderUpColor: UP, borderDownColor: DN, wickUpColor: UP, wickDownColor: DN });
-  cs.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0.22 } });
+  cs.priceScale().applyOptions({ scaleMargins: { top: 0.15, bottom: 0.22 } });
   const vs = ch.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'v', lastValueVisible: false, priceLineVisible: false });
   ch.priceScale('v').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-  const maCols = { 5: '#fbbf24', 10: '#60a5fa', 20: '#c084fc', 60: '#34d399', 240: '#f472b6' }, maSer = {};
-  for (const p in maCols) maSer[p] = ch.addLineSeries({ color: maCols[p], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+  const maSer = {};
+  for (const p in MA_COLS) maSer[p] = ch.addLineSeries({ color: MA_COLS[p], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   return { ch, cs, vs, maSer };
 }
-
-const MA_COLS = { 5: '#fbbf24', 10: '#60a5fa', 20: '#c084fc', 60: '#34d399', 240: '#f472b6' };
-const chartMeta = { idx: null, stk: null };
 
 function updateLegend(meta, timeKey) {
   if (!meta || !meta.bars.length) return;
@@ -3219,6 +3219,17 @@ function renderOneChart(bars, cs, vs, maSer, chart, legendId, quoteId, isStock) 
   chartMeta[isStock ? 'stk' : 'idx'] = meta;
   updateLegend(meta, null);
 }
+
+function renderBothCharts() {
+  if (!alignedStk.length || !G.active) return;
+  const subIdx = alignedIdx.slice(0, G.curIdx + 1), subStk = alignedStk.slice(0, G.curIdx + 1);
+  const blind = document.getElementById('chkBlind').checked && !G.finished;
+  document.getElementById('idxTitle').textContent = `📈 ${rawIdxName}`;
+  document.getElementById('stkTitle').textContent = blind ? '🎯 神秘練習標的（結算揭曉）' : `🎯 ${rawStkName}`;
+  renderOneChart(subIdx, idxCs, idxVs, idxMaSer, idxChart, 'idxLegend', 'idxQuote', false);
+  renderOneChart(subStk, stkCs, stkVs, stkMaSer, stkChart, 'stkLegend', 'stkQuote', true);
+}
+
 function stopAuto() { if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('btnAuto').textContent = '⏯ 自動'; } }
 
 function startNewRound() {
@@ -3502,7 +3513,6 @@ def practice_page():
         }
         html_out = PRACTICE_GAME_HTML.replace("__INIT_DATA__", json.dumps(init_payload, ensure_ascii=False))
         components.html(html_out, height=1120, scrolling=True)
-
 # ───────────────────────── 頂部導覽列與主程式入口 ─────────────────────────
 with st.container(key="nav"):
     nl, nr = st.columns([5, 5], vertical_alignment="center")
