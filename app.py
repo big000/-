@@ -3142,10 +3142,29 @@ function makeSingleChart(containerId) {
   return { ch, cs, vs, maSer };
 }
 
+const MA_COLS = { 5: '#fbbf24', 10: '#60a5fa', 20: '#c084fc', 60: '#34d399', 240: '#f472b6' };
+const chartMeta = { idx: null, stk: null };
+
+function updateLegend(meta, timeKey) {
+  if (!meta || !meta.bars.length) return;
+  const i = (timeKey && meta.idxMap.has(timeKey)) ? meta.idxMap.get(timeKey) : (meta.bars.length - 1);
+  const b = meta.bars[i], prev = i > 0 ? meta.bars[i - 1] : b;
+  const chg = b.close - prev.close, pct = prev.close ? (chg / prev.close * 100) : 0, c = chg >= 0 ? UP : DN;
+  const dLabel = meta.blind ? (meta.timeToRel.get(b.time) || '') : b.time;
+  const maHtml = [5, 10, 20, 60, 240].map(p => {
+    const v = meta.maMaps[p].get(b.time);
+    return `<span style="color:${MA_COLS[p]};font-weight:700;margin-right:8px;">MA${p} ${v != null ? fmtP(v) : '--'}</span>`;
+  }).join('');
+  document.getElementById(meta.legendId).innerHTML =
+    `<b style="color:#fff">${dLabel}</b> 開 ${fmtP(b.open)} 高 ${fmtP(b.high)} 低 ${fmtP(b.low)} 收 <b style="color:${c}">${fmtP(b.close)}</b> <span style="color:${c}">(${chg>=0?'+':''}${pct.toFixed(2)}%)</span><br>${maHtml}`;
+}
+
 function initCharts() {
   const a = makeSingleChart('idxChartEl'), b = makeSingleChart('stkChartEl');
   idxChart = a.ch; idxCs = a.cs; idxVs = a.vs; idxMaSer = a.maSer;
   stkChart = b.ch; stkCs = b.cs; stkVs = b.vs; stkMaSer = b.maSer;
+  idxChart.subscribeCrosshairMove(p => updateLegend(chartMeta.idx, typeof p.time === 'string' ? p.time : null));
+  stkChart.subscribeCrosshairMove(p => updateLegend(chartMeta.stk, typeof p.time === 'string' ? p.time : null));
   window.addEventListener('resize', () => {
     idxChart.applyOptions({ width: document.getElementById('idxChartEl').clientWidth });
     stkChart.applyOptions({ width: document.getElementById('stkChartEl').clientWidth });
@@ -3163,15 +3182,26 @@ function calcMA(arr, period) {
 
 function renderOneChart(bars, cs, vs, maSer, chart, legendId, quoteId, isStock) {
   const blind = document.getElementById('chkBlind').checked && !G.finished;
-  const timeToRel = new Map();
-  bars.forEach((b, i) => { const rel = i - G.startIdx; timeToRel.set(b.time, rel >= 0 ? `D+${rel}` : `D${rel}`); });
+  const timeToRel = new Map(), idxMap = new Map();
+  bars.forEach((b, i) => {
+    const rel = i - G.startIdx;
+    timeToRel.set(b.time, rel >= 0 ? `D+${rel}` : `D${rel}`);
+    idxMap.set(b.time, i);
+  });
   chart.applyOptions({
     localization: { timeFormatter: (t) => blind ? (timeToRel.get(t) || '') : String(t) },
     timeScale: { tickMarkFormatter: (t) => blind ? (timeToRel.get(t) || '') : String(t) }
   });
   cs.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
   vs.setData(bars.map((b, i) => ({ time: b.time, value: b.volume, color: b.close >= (i ? bars[i-1].close : b.open) ? 'rgba(255,77,90,.55)' : 'rgba(34,197,94,.55)' })));
-  for (const p of [5, 10, 20, 60, 240]) maSer[p].setData(calcMA(bars, p));
+
+  const maMaps = {};
+  for (const p of [5, 10, 20, 60, 240]) {
+    const arr = calcMA(bars, p);
+    maSer[p].setData(arr);
+    maMaps[p] = new Map(arr.map(x => [x.time, x.value]));
+  }
+
   if (isStock) {
     cs.setMarkers(G.markers);
     priceLines.forEach(pl => { try { cs.removePriceLine(pl); } catch (_) {} }); priceLines = [];
@@ -3183,21 +3213,12 @@ function renderOneChart(bars, cs, vs, maSer, chart, legendId, quoteId, isStock) 
   }
   const n = bars.length; chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 55), to: n + 3 });
   const last = bars[n - 1], prev = n > 1 ? bars[n - 2] : last, chg = last.close - prev.close, pct = prev.close ? (chg / prev.close * 100) : 0, c = chg >= 0 ? UP : DN;
-  const dLabel = blind ? `Day +${G.curIdx - G.startIdx}` : last.time;
   document.getElementById(quoteId).innerHTML = `<span style="color:${c}">${fmtP(last.close)} (${chg>=0?'+':''}${pct.toFixed(2)}%)</span>`;
-  document.getElementById(legendId).innerHTML = `<b style="color:#fff">${dLabel}</b> 開 ${fmtP(last.open)} 高 ${fmtP(last.high)} 低 ${fmtP(last.low)} 收 <b style="color:${c}">${fmtP(last.close)}</b>`;
-}
 
-function renderBothCharts() {
-  if (!alignedStk.length || !G.active) return;
-  const subIdx = alignedIdx.slice(0, G.curIdx + 1), subStk = alignedStk.slice(0, G.curIdx + 1);
-  const blind = document.getElementById('chkBlind').checked && !G.finished;
-  document.getElementById('idxTitle').textContent = `📈 ${rawIdxName}`;
-  document.getElementById('stkTitle').textContent = blind ? '🎯 神秘練習標的（結算揭曉）' : `🎯 ${rawStkName}`;
-  renderOneChart(subIdx, idxCs, idxVs, idxMaSer, idxChart, 'idxLegend', 'idxQuote', false);
-  renderOneChart(subStk, stkCs, stkVs, stkMaSer, stkChart, 'stkLegend', 'stkQuote', true);
+  const meta = { bars, idxMap, timeToRel, maMaps, legendId, blind };
+  chartMeta[isStock ? 'stk' : 'idx'] = meta;
+  updateLegend(meta, null);
 }
-
 function stopAuto() { if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('btnAuto').textContent = '⏯ 自動'; } }
 
 function startNewRound() {
