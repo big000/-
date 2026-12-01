@@ -3481,12 +3481,13 @@ def practice_page():
         }
         html_out = PRACTICE_GAME_HTML.replace("__INIT_DATA__", json.dumps(init_payload, ensure_ascii=False))
         components.html(html_out, height=1120, scrolling=True)
+
 # ───────────────────────── 頂部導覽列與主程式入口 ─────────────────────────
 with st.container(key="nav"):
-    nl, nr = st.columns([5, 4], vertical_alignment="center")
+    nl, nr = st.columns([5, 5], vertical_alignment="center")
     nl.markdown("<h1>📈 破產後重生之我要靠量化交易發財</h1>", unsafe_allow_html=True)
     with nr:
-        page = pick("導覽", ["大盤", "策略", "匯率", "晨會"], "nav_page")
+        page = pick("導覽", ["大盤", "策略", "匯率", "晨會", "練習"], "nav_page")
 
 with st.container(key="body"):
     if page == "大盤":
@@ -3494,6 +3495,15 @@ with st.container(key="body"):
     elif page == "策略":
         strategy_page()
     elif page == "匯率":
+        fx_page()
+    elif page == "晨會":
+        briefing_page()
+    elif page == "練習":
+        practice_page()
+
+
+
+
         fx_page()
     elif page == "晨會":
         briefing_page()
