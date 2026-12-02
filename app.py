@@ -2760,7 +2760,6 @@ def briefing_page():
                     unsafe_allow_html=True,
                 )
 # ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
-# ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
 PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -2859,6 +2858,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .event-feed {
     margin-top: 8px; max-height: 92px; overflow-y: auto; font-size: .78rem; line-height: 1.5;
     background: #0d0a13; border: 1px solid #2b233c; border-radius: 8px; padding: 6px 10px; color: #d6d2e6;
+    font-variant-numeric: tabular-nums;
   }
   .result-banner {
     display: none; background: linear-gradient(135deg, rgba(255,200,61,.14), rgba(139,92,246,.22));
@@ -2926,9 +2926,10 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
         <option value="40">40 交易日</option>
         <option value="60" selected>60 交易日</option>
         <option value="120">120 交易日</option>
+        <option value="0">無限（手動結算）</option>
       </select>
       <label style="font-size:.78rem;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-        <input type="checkbox" id="chkBlind" checked onchange="renderBothCharts(0, false)" /> 盲測遮蔽日期
+        <input type="checkbox" id="chkBlind" checked onchange="onToggleBlind()" /> 盲測遮蔽日期
       </label>
       <button class="pill-btn gold" onclick="startNewRound()">🎲 隨機新開一局</button>
     </div>
@@ -3148,12 +3149,12 @@ let idxChart = null, stkChart = null, idxCs = null, stkCs = null, idxVs = null, 
 let idxMaSer = {}, stkMaSer = {}, priceLines = [], autoTimer = null, condIdSeq = 1;
 
 const G = {
-  active: false, finished: false,
+  active: false, finished: false, isInfinite: false,
   startIdx: 0, curIdx: 0, endIdx: 0, roundLen: 60,
   initCap: 1000000, cash: 1000000, peakEq: 1000000, mdd: 0,
   totalFeeTax: 0, totalCreditCost: 0, mode: 'cash', pos: null,
   condOrders: [], // [{ id, type:'sl'|'tp'|'trail', triggerPrice, trailPct, qty }]
-  trades: [], markers: [],
+  trades: [], markers: [], events: [],
   feeRate: 0.001425 * 0.6, taxRate: 0.001, marginRatio: 0.60, marginRate: 0.065, shortFeeRate: 0.0008, shortMarginRatio: 0.90
 };
 
@@ -3163,7 +3164,40 @@ const calDaysBetween = (d1, d2) => {
   const a = Date.parse(d1 + 'T00:00:00Z'), b = Date.parse(d2 + 'T00:00:00Z');
   return (Number.isFinite(a) && Number.isFinite(b)) ? Math.max(0, Math.round((b - a) / 86400000)) : 0;
 };
-function logEvent(msg) { const el = document.getElementById('eventFeed'); el.innerHTML = `<div>• ${msg}</div>` + el.innerHTML; }
+
+// 需求 2：結構化操作紀錄，盲測顯示 [D+X]，結算後自動轉為 [YYYY-MM-DD]
+function logEvent(msg, includeDate = true) {
+  const bar = alignedStk[G.curIdx];
+  G.events.unshift({
+    dayTag: `D+${G.curIdx - G.startIdx}`,
+    dateStr: bar ? bar.time : '',
+    html: msg,
+    hasDate: includeDate && G.active && !!bar
+  });
+  renderEventFeed();
+}
+
+function renderEventFeed() {
+  const el = document.getElementById('eventFeed');
+  if (!G.events.length) {
+    el.innerHTML = '<div>準備就緒：請點擊「隨機新開一局」或按空白鍵開始推演。</div>';
+    return;
+  }
+  const blind = document.getElementById('chkBlind').checked && !G.finished;
+  el.innerHTML = G.events.map(ev => {
+    const tag = ev.hasDate
+      ? `<span style="color:var(--gold);font-weight:800;margin-right:6px;">[${blind ? ev.dayTag : ev.dateStr}]</span>`
+      : '';
+    return `<div>• ${tag}${ev.html}</div>`;
+  }).join('');
+}
+
+function onToggleBlind() {
+  renderBothCharts(0, false);
+  refreshHUD();
+  renderTradeLog();
+  renderEventFeed();
+}
 
 const normK = (k) => String(k || '').replace(/\s+/g, '').replace(/[()（）]/g, '').toLowerCase();
 function findCol(sample, cands) {
@@ -3231,26 +3265,36 @@ function loadBuiltInData() {
   alignDatasets();
   document.getElementById('lblIdxFile').className = 'file-lbl ok';
   document.getElementById('lblStkFile').className = 'file-lbl ok';
-  logEvent(`⚡ 已載入內建行情：${rawIdxName} + ${rawStkName}（對齊 ${alignedStk.length} 個交易日）。`);
   startNewRound();
 }
 
-// ---------- 圖表初始化（修復 2：成交量完全獨立於右軸價格） ----------
+// ---------- 圖表初始化（成交量獨立於右軸價格） ----------
 function makeSingleChart(containerId) {
   const el = document.getElementById(containerId);
   const ch = LightweightCharts.createChart(el, {
     width: el.clientWidth, height: 370,
     layout: { background: { color: '#000000' }, textColor: '#9a9aa6', fontSize: 11 },
     grid: { vertLines: { color: 'rgba(255,255,255,.04)' }, horzLines: { color: 'rgba(255,255,255,.04)' } },
-    crosshair: { mode: 0 }, rightPriceScale: { borderColor: '#241c33' }, timeScale: { borderColor: '#241c33', rightOffset: 8 }
+    crosshair: { mode: 0 }, rightPriceScale: { borderColor: '#241c33' }, timeScale: { borderColor: '#241c33', rightOffset: 4 }
   });
   const cs = ch.addCandlestickSeries({ upColor: UP, downColor: DN, borderUpColor: UP, borderDownColor: DN, wickUpColor: UP, wickDownColor: DN });
-  cs.priceScale().applyOptions({ scaleMargins: { top: 0.15, bottom: 0.24 } });
+  cs.priceScale().applyOptions({ scaleMargins: { top: 0.14, bottom: 0.24 } });
   const vs = ch.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: '', lastValueVisible: false, priceLineVisible: false });
   vs.priceScale().applyOptions({ scaleMargins: { top: 0.80, bottom: 0 } });
   const maSer = {};
   for (const p in MA_COLS) maSer[p] = ch.addLineSeries({ color: MA_COLS[p], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   return { ch, cs, vs, maSer };
+}
+
+// 需求 1：強制重設 X 軸位置與 Y 軸 autoScale，確保新開局直接就定位
+function resetChartViewport(chart, cs, vs, containerId, n) {
+  const el = document.getElementById(containerId);
+  if (el && el.clientWidth > 0) chart.applyOptions({ width: el.clientWidth });
+  chart.priceScale('right').applyOptions({ autoScale: true });
+  cs.priceScale().applyOptions({ autoScale: true, scaleMargins: { top: 0.14, bottom: 0.24 } });
+  vs.priceScale().applyOptions({ autoScale: true, scaleMargins: { top: 0.80, bottom: 0 } });
+  chart.timeScale().resetTimeScale();
+  chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 55), to: n + 3 });
 }
 
 function updateLegend(meta, timeKey) {
@@ -3288,8 +3332,7 @@ function calcMA(arr, period) {
   return out;
 }
 
-// 修復 1：保留使用者向左拖曳的視角與右側留白，不再強制拉回最右邊
-function renderOneChart(bars, cs, vs, maSer, chart, legendId, quoteId, isStock, shiftDelta, resetView) {
+function renderOneChart(bars, cs, vs, maSer, chart, containerId, legendId, quoteId, isStock, shiftDelta, resetView) {
   const oldRange = resetView ? null : chart.timeScale().getVisibleLogicalRange();
   const blind = document.getElementById('chkBlind').checked && !G.finished;
   const timeToRel = new Map(), idxMap = new Map();
@@ -3326,7 +3369,10 @@ function renderOneChart(bars, cs, vs, maSer, chart, legendId, quoteId, isStock, 
 
   const n = bars.length;
   if (resetView || !oldRange) {
-    chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 55), to: n + 10 });
+    const snap = () => resetChartViewport(chart, cs, vs, containerId, n);
+    snap();
+    requestAnimationFrame(snap);
+    setTimeout(() => { if (G.active && G.curIdx + 1 === n) snap(); }, 120);
   } else {
     chart.timeScale().setVisibleLogicalRange({ from: oldRange.from + shiftDelta, to: oldRange.to + shiftDelta });
   }
@@ -3355,8 +3401,8 @@ function renderBothCharts(shiftDelta = 0, resetView = false) {
   const blind = document.getElementById('chkBlind').checked && !G.finished;
   document.getElementById('idxTitle').textContent = `📈 ${rawIdxName}`;
   document.getElementById('stkTitle').textContent = blind ? '🎯 神秘練習標的（結算揭曉）' : `🎯 ${rawStkName}`;
-  renderOneChart(subIdx, idxCs, idxVs, idxMaSer, idxChart, 'idxLegend', 'idxQuote', false, shiftDelta, resetView);
-  renderOneChart(subStk, stkCs, stkVs, stkMaSer, stkChart, 'stkLegend', 'stkQuote', true, shiftDelta, resetView);
+  renderOneChart(subIdx, idxCs, idxVs, idxMaSer, idxChart, 'idxChartEl', 'idxLegend', 'idxQuote', false, shiftDelta, resetView);
+  renderOneChart(subStk, stkCs, stkVs, stkMaSer, stkChart, 'stkChartEl', 'stkLegend', 'stkQuote', true, shiftDelta, resetView);
 }
 
 function stopAuto() { if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('btnAuto').textContent = '⏯ 自動'; } }
@@ -3365,19 +3411,30 @@ function startNewRound() {
   stopAuto(); hideCloseModal();
   if (alignedStk.length < 130) return alert('對齊後資料不足 130 根，請上傳較長區間的檔案或使用內建資料。');
   G.initCap = Math.max(100000, (parseFloat(document.getElementById('inInitCap').value) || 100) * 10000);
-  G.roundLen = parseInt(document.getElementById('inRoundDays').value, 10) || 60;
-  const minStart = Math.min(260, Math.floor(alignedStk.length * 0.4)), maxStart = alignedStk.length - G.roundLen - 2;
+
+  // 需求 3：支援「無限」模式
+  const rawDays = document.getElementById('inRoundDays').value;
+  G.isInfinite = (rawDays === '0');
+  G.roundLen = G.isInfinite ? 0 : (parseInt(rawDays, 10) || 60);
+
+  const minStart = Math.min(260, Math.floor(alignedStk.length * 0.4));
+  const minRemain = G.isInfinite ? Math.min(60, Math.floor(alignedStk.length * 0.25)) : G.roundLen;
+  const maxStart = alignedStk.length - minRemain - 2;
   if (maxStart <= minStart) return alert('資料長度不足以切出此回合天數。');
 
   G.startIdx = minStart + Math.floor(Math.random() * (maxStart - minStart));
-  G.curIdx = G.startIdx; G.endIdx = G.startIdx + G.roundLen;
+  G.curIdx = G.startIdx;
+  G.endIdx = G.isInfinite ? (alignedStk.length - 1) : (G.startIdx + G.roundLen);
   G.active = true; G.finished = false; G.cash = G.initCap; G.peakEq = G.initCap; G.mdd = 0;
-  G.totalFeeTax = 0; G.totalCreditCost = 0; G.pos = null; G.condOrders = []; G.trades = []; G.markers = [];
+  G.totalFeeTax = 0; G.totalCreditCost = 0; G.pos = null; G.condOrders = []; G.trades = []; G.markers = []; G.events = [];
 
   document.getElementById('resultBanner').style.display = 'none';
-  document.getElementById('eventFeed').innerHTML = '';
-  logEvent(`🎲 新開一局！初始資金 ${fmtN(G.initCap)} 元，預計推演 ${G.roundLen} 個交易日。進場後按 C 可開啟平倉與條件單視窗。`);
-  setTradeMode('cash'); renderBothCharts(0, true); refreshHUD(); renderTradeLog();
+  const roundTxt = G.isInfinite ? '無限模式（手動點擊結算）' : `預計推演 ${G.roundLen} 個交易日`;
+  logEvent(`🎲 新開一局！初始資金 ${fmtN(G.initCap)} 元，${roundTxt}。進場後按 C 可開啟平倉與條件單視窗。`);
+  setTradeMode('cash');
+  renderBothCharts(0, true);
+  refreshHUD();
+  renderTradeLog();
 }
 
 function setTradeMode(m) {
@@ -3421,6 +3478,7 @@ function placeOrder(dir) {
   if (cashNeed > G.cash + 1) return alert(`可用資金不足！需要 ${fmtN(cashNeed)} 元，目前僅餘 ${fmtN(G.cash)} 元。`);
 
   G.cash -= cashNeed; G.totalFeeTax += (fee + entryTax); G.totalCreditCost += bFee;
+  const isAdd = !!G.pos;
   if (!G.pos) {
     G.pos = { dir, mode: useMode, qty, avgPrice: p, ownCap, loan, entryIdx: G.curIdx, entryDate: bar.time, entryFeeTax: fee + entryTax, entryCredit: bFee, highSince: p, lowSince: p };
   } else {
@@ -3430,8 +3488,9 @@ function placeOrder(dir) {
     if (G.pos.loan > 0) G.pos.mode = 'margin';
   }
   const modeLbl = G.pos.mode === 'margin' ? '融資多' : (G.pos.mode === 'short' ? '融券空' : '現股多');
+  const actLbl = isAdd ? '加碼' : '建倉';
   G.markers.push({ time: bar.time, position: dir === 'long' ? 'belowBar' : 'aboveBar', color: dir === 'long' ? UP : '#38bdf8', shape: dir === 'long' ? 'arrowUp' : 'arrowDown', text: `${dir==='long'?'🔥':'❄️'}${qty}張` });
-  logEvent(`${dir==='long'?'🔥':'❄️'} <b>${modeLbl} ${qty} 張</b> @ ${fmtP(p)}（自備 ${fmtN(ownCap)} 元）`);
+  logEvent(`${dir==='long'?'🔥':'❄️'} <b>${modeLbl}${actLbl} ${qty} 張</b> @ ${fmtP(p)}（自備 ${fmtN(ownCap)} 元）`);
   renderBothCharts(0, false); refreshHUD();
 }
 
@@ -3525,7 +3584,6 @@ function addCondOrder() {
   const type = document.getElementById('fwCondType').value, rawV = parseFloat(document.getElementById('fwCondVal').value);
   const qty = Math.max(1, Math.min(G.pos.qty, parseInt(document.getElementById('fwCondQty').value, 10) || 1));
   if (!Number.isFinite(rawV) || rawV <= 0) return alert('請輸入有效的觸發價或回檔 %');
-  const p = getCurPrice();
   const triggerPrice = type === 'trail' ? (G.pos.dir === 'long' ? G.pos.highSince * (1 - rawV / 100) : G.pos.lowSince * (1 + rawV / 100)) : rawV;
   G.condOrders.push({ id: condIdSeq++, type, triggerPrice, trailPct: type === 'trail' ? rawV : 0, qty });
   const nm = type === 'tp' ? '觸價停利' : (type === 'trail' ? `移動停損(${rawV}%)` : '觸價停損');
@@ -3533,7 +3591,12 @@ function addCondOrder() {
   renderBothCharts(0, false); refreshHUD();
 }
 function cancelCondOrder(id) {
+  const target = G.condOrders.find(x => x.id === id);
   G.condOrders = G.condOrders.filter(x => x.id !== id);
+  if (target) {
+    const nm = target.type === 'tp' ? '觸價停利' : (target.type === 'trail' ? `移動停損(${target.trailPct}%)` : '觸價停損');
+    logEvent(`🗑️ 撤銷條件單：<b>${nm} ${target.qty} 張</b> @ ${fmtP(target.triggerPrice)}`);
+  }
   renderBothCharts(0, false); refreshHUD();
 }
 function refreshCloseModal() {
@@ -3581,7 +3644,18 @@ function stepDays(n) {
   if (!G.active || G.finished) return;
   let moved = 0;
   for (let s = 0; s < n; s++) {
-    if (G.curIdx >= G.endIdx || G.curIdx >= alignedStk.length - 1) { finishRound(); return; }
+    if (G.curIdx >= alignedStk.length - 1) {
+      stopAuto();
+      if (G.isInfinite) {
+        logEvent('📌 已推進至歷史資料最後一天，請點擊「🏁 結算看答案」進行結算。');
+      } else {
+        finishRound();
+        return;
+      }
+      break;
+    }
+    if (!G.isInfinite && G.curIdx >= G.endIdx) { finishRound(); return; }
+
     G.curIdx++; moved++;
     const bar = alignedStk[G.curIdx];
     if (G.pos) {
@@ -3620,9 +3694,17 @@ function stepDays(n) {
       }
     }
     const eq = computeEquity(); if (eq > G.peakEq) G.peakEq = eq; G.mdd = Math.min(G.mdd, (eq / G.peakEq - 1) * 100);
-    if (G.curIdx >= G.endIdx) { finishRound(); return; }
+    if (!G.isInfinite && G.curIdx >= G.endIdx) { finishRound(); return; }
+    if (G.isInfinite && G.curIdx >= alignedStk.length - 1) {
+      stopAuto();
+      logEvent('📌 已推進至歷史資料最後一天，請點擊「🏁 結算看答案」進行結算。');
+      break;
+    }
   }
-  renderBothCharts(moved, false); refreshHUD();
+  if (moved > 0) {
+    renderBothCharts(moved, false);
+    refreshHUD();
+  }
 }
 
 function toggleAutoPlay() {
@@ -3645,15 +3727,20 @@ function computeEquity() {
 function finishRound() {
   stopAuto(); hideCloseModal(); if (!G.active || G.finished) return;
   if (G.pos) closePosition('🏁 回合結束結算');
-  G.finished = true; renderBothCharts(0, false); refreshHUD(); renderTradeLog();
+  G.finished = true;
+  renderBothCharts(0, false);
+  refreshHUD();
+  renderTradeLog();
+  renderEventFeed(); // 需求 2：結算後右下角操作列表全部改為實際日期
   const eq = computeEquity(), totRet = (eq / G.initCap - 1) * 100;
   const stkBh = (alignedStk[G.curIdx].close / alignedStk[G.startIdx].close - 1) * 100;
   const idxBh = (alignedIdx[G.curIdx].close / alignedIdx[G.startIdx].close - 1) * 100;
   const alpha = totRet - stkBh;
+  const daysPlayed = G.curIdx - G.startIdx;
   const rank = (totRet >= 15 || alpha >= 10) ? 'S' : ((totRet >= 5 || alpha >= 3) ? 'A' : (totRet >= 0 ? 'B' : (totRet >= -8 ? 'C' : 'D')));
   const rb = document.getElementById('resultBanner');
   rb.style.display = 'block';
-  rb.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;"><div style="display:flex;align-items:center;gap:14px;"><div class="rank-badge">${rank}</div><div><div style="font-size:1.1rem;font-weight:900;color:var(--gold);">🏁 本局揭曉：${rawStkName}（${alignedStk[G.startIdx].time} ～ ${alignedStk[G.curIdx].time}）</div><div style="font-size:.88rem;margin-top:3px;">你的總報酬：<b class="${totRet>=0?'up-txt':'dn-txt'}">${totRet>=0?'+':''}${totRet.toFixed(2)}%</b>（${fmtN(eq - G.initCap)} 元）｜標的 B&H：<b>${stkBh>=0?'+':''}${stkBh.toFixed(2)}%</b>｜大盤同期：<b>${idxBh>=0?'+':''}${idxBh.toFixed(2)}%</b>｜超額報酬 (Alpha)：<b class="${alpha>=0?'up-txt':'dn-txt'}">${alpha>=0?'+':''}${alpha.toFixed(2)}%</b></div></div></div><button class="pill-btn gold" onclick="startNewRound()">🎲 再來一局</button></div>`;
+  rb.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;"><div style="display:flex;align-items:center;gap:14px;"><div class="rank-badge">${rank}</div><div><div style="font-size:1.1rem;font-weight:900;color:var(--gold);">🏁 本局揭曉：${rawStkName}（${alignedStk[G.startIdx].time} ～ ${alignedStk[G.curIdx].time}，共 ${daysPlayed} 交易日）</div><div style="font-size:.88rem;margin-top:3px;">你的總報酬：<b class="${totRet>=0?'up-txt':'dn-txt'}">${totRet>=0?'+':''}${totRet.toFixed(2)}%</b>（${fmtN(eq - G.initCap)} 元）｜標的 B&H：<b>${stkBh>=0?'+':''}${stkBh.toFixed(2)}%</b>｜大盤同期：<b>${idxBh>=0?'+':''}${idxBh.toFixed(2)}%</b>｜超額報酬 (Alpha)：<b class="${alpha>=0?'up-txt':'dn-txt'}">${alpha>=0?'+':''}${alpha.toFixed(2)}%</b></div></div></div><button class="pill-btn gold" onclick="startNewRound()">🎲 再來一局</button></div>`;
 }
 
 function refreshHUD() {
@@ -3693,7 +3780,8 @@ function refreshHUD() {
   document.getElementById('hudMdd').textContent = `${G.mdd.toFixed(2)}%`;
   document.getElementById('hudWr').textContent = `已平倉 ${G.trades.length} 筆（勝率 ${G.trades.length ? (wins/G.trades.length*100).toFixed(0)+'%' : '—'}）`;
   document.getElementById('hudCost').textContent = `${fmtN(G.totalFeeTax + G.totalCreditCost)} 元`;
-  document.getElementById('hudDay').textContent = `Day ${G.curIdx - G.startIdx} / ${G.roundLen}`;
+  const elapsed = G.curIdx - G.startIdx;
+  document.getElementById('hudDay').textContent = G.isInfinite ? `Day ${elapsed} / ∞` : `Day ${elapsed} / ${G.roundLen}`;
   const blind = document.getElementById('chkBlind').checked && !G.finished;
   document.getElementById('hudDateMask').textContent = blind ? '日期盲測隱藏中' : (alignedStk[G.curIdx] ? alignedStk[G.curIdx].time : '');
   updateEstCost(); refreshCloseModal();
@@ -3770,6 +3858,7 @@ def practice_page():
         }
         html_out = PRACTICE_GAME_HTML.replace("__INIT_DATA__", json.dumps(init_payload, ensure_ascii=False))
         components.html(html_out, height=1120, scrolling=True)
+
 # ───────────────────────── 頂部導覽列與主程式入口 ─────────────────────────
 with st.container(key="nav"):
     nl, nr = st.columns([5, 5], vertical_alignment="center")
@@ -3788,10 +3877,24 @@ with st.container(key="body"):
         briefing_page()
     elif page == "練習":
         practice_page()
+# ───────────────────────── 頂部導覽列與主程式入口 ─────────────────────────
+with st.container(key="nav"):
+    nl, nr = st.columns([5, 5], vertical_alignment="center")
+    nl.markdown("<h1>📈 破產後重生之我要靠量化交易發財</h1>", unsafe_allow_html=True)
+    with nr:
+        page = pick("導覽", ["大盤", "策略", "匯率", "晨會", "練習"], "nav_page")
 
-
-
-
+with st.container(key="body"):
+    if page == "大盤":
+        market_page()
+    elif page == "策略":
+        strategy_page()
+    elif page == "匯率":
+        fx_page()
+    elif page == "晨會":
+        briefing_page()
+    elif page == "練習":
+        practice_page()
         fx_page()
     elif page == "晨會":
         briefing_page()
