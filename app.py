@@ -3877,24 +3877,3 @@ with st.container(key="body"):
         briefing_page()
     elif page == "練習":
         practice_page()
-# ───────────────────────── 頂部導覽列與主程式入口 ─────────────────────────
-with st.container(key="nav"):
-    nl, nr = st.columns([5, 5], vertical_alignment="center")
-    nl.markdown("<h1>📈 破產後重生之我要靠量化交易發財</h1>", unsafe_allow_html=True)
-    with nr:
-        page = pick("導覽", ["大盤", "策略", "匯率", "晨會", "練習"], "nav_page")
-
-with st.container(key="body"):
-    if page == "大盤":
-        market_page()
-    elif page == "策略":
-        strategy_page()
-    elif page == "匯率":
-        fx_page()
-    elif page == "晨會":
-        briefing_page()
-    elif page == "練習":
-        practice_page()
-        fx_page()
-    elif page == "晨會":
-        briefing_page()
