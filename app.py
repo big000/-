@@ -2803,6 +2803,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
     padding: 5px 9px; font-size: .84rem; font-weight: 700; outline: none;
   }
   .inp:focus { border-color: var(--gold); }
+  .inp:disabled { opacity: .45; cursor: not-allowed; }
   .file-lbl {
     cursor: pointer; border: 1px dashed #60a5fa; background: rgba(59,130,246,.12);
     color: #bfdbfe; padding: 5px 11px; border-radius: 8px; font-size: .8rem; font-weight: 700;
@@ -2819,9 +2820,10 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .hud-card::before { content: ""; position: absolute; left: 0; top: 0; width: 4px; height: 100%; background: var(--gold); }
   .hud-card.up::before { background: var(--up); }
   .hud-card.dn::before { background: var(--dn); }
+  .hud-card.short::before { background: var(--short); }
   .hud-lbl { font-size: .74rem; color: var(--muted); font-weight: 700; }
-  .hud-val { font-size: 1.24rem; font-weight: 900; margin-top: 2px; font-variant-numeric: tabular-nums; }
-  .hud-sub { font-size: .73rem; color: #c7c1dc; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .hud-val { font-size: 1.2rem; font-weight: 900; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .hud-sub { font-size: .72rem; color: #c7c1dc; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
   @media (max-width: 980px) { .charts-grid { grid-template-columns: 1fr; } }
@@ -2836,53 +2838,99 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   }
   .chart-el { width: 100%; height: 370px; }
 
-  .cockpit { display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; }
+  .cockpit { display: grid; grid-template-columns: 1.45fr 1fr; gap: 12px; }
   @media (max-width: 1020px) { .cockpit { grid-template-columns: 1fr; } }
-  .cp-box { background: var(--card2); border: 1px solid #392e52; border-radius: 13px; padding: 12px 14px; }
-  .cp-title { font-size: .88rem; font-weight: 800; color: var(--gold); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
-  .order-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 9px; }
+  .cp-box { background: var(--card2); border: 1px solid #392e52; border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; }
+  .cp-title { font-size: .88rem; font-weight: 800; color: var(--gold); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .order-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
   .field-mini { display: flex; flex-direction: column; gap: 3px; }
   .field-mini label { font-size: .72rem; color: var(--muted); font-weight: 700; }
   .field-mini .inp { width: 100% !important; }
-  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 9px; }
-  .grid-alloc { display: grid; grid-template-columns: 1fr 1.8fr; gap: 10px; align-items: end; margin-bottom: 9px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+  .grid-order-type { display: grid; grid-template-columns: 1.35fr 1fr 0.85fr; gap: 8px; margin-bottom: 8px; }
+  .grid-alloc { display: grid; grid-template-columns: 1fr 1.8fr; gap: 10px; align-items: end; margin-bottom: 8px; }
   .grid-alloc-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-  .grid-3 .pill-btn, .grid-alloc-btns .pill-btn { width: 100%; justify-content: center; }
+  .grid-px-btns { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-bottom: 8px; }
+  .grid-3 .pill-btn, .grid-alloc-btns .pill-btn, .grid-px-btns .pill-btn { width: 100%; justify-content: center; }
 
-  .maint-wrap { margin-top: 8px; background: #100c17; border: 1px solid #382d4f; border-radius: 9px; padding: 8px 10px; }
+  /* 目標槓桿快調列 */
+  .lev-quick-bar {
+    background: #130e1e; border: 1px solid #3f325c; border-radius: 10px;
+    padding: 7px 9px; margin-bottom: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  }
+  .lev-quick-bar .lbl { font-size: .75rem; font-weight: 800; color: var(--gold); white-space: nowrap; }
+
+  .maint-wrap { margin-top: 6px; background: #100c17; border: 1px solid #382d4f; border-radius: 9px; padding: 8px 10px; }
   .maint-track { height: 9px; background: #261e36; border-radius: 99px; overflow: hidden; margin-top: 5px; }
   .maint-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #22c55e, #84cc16); transition: width .25s ease; }
   .maint-fill.warn { background: linear-gradient(90deg, #f59e0b, #f97316); }
   .maint-fill.danger { background: linear-gradient(90deg, #dc2626, #ff4d5a); }
 
+  .pending-box {
+    margin-top: 8px; background: #100c17; border: 1px solid #382d4f; border-radius: 8px;
+    padding: 6px 9px; font-size: .76rem; max-height: 82px; overflow-y: auto;
+  }
   .event-feed {
-    margin-top: 8px; max-height: 92px; overflow-y: auto; font-size: .78rem; line-height: 1.5;
+    margin-top: 8px; flex: 1; min-height: 120px; max-height: 175px; overflow-y: auto; font-size: .78rem; line-height: 1.5;
     background: #0d0a13; border: 1px solid #2b233c; border-radius: 8px; padding: 6px 10px; color: #d6d2e6;
     font-variant-numeric: tabular-nums;
   }
+
+  /* 結算績效報告 + 互動式資產曲線 + 每日淨值表 */
   .result-banner {
-    display: none; background: linear-gradient(135deg, rgba(255,200,61,.14), rgba(139,92,246,.22));
-    border: 1.5px solid var(--gold); border-radius: 14px; padding: 14px 18px; margin-bottom: 12px;
+    display: none; background: linear-gradient(180deg, #1b1429, #130f1d);
+    border: 1.5px solid var(--gold); border-radius: 16px; padding: 16px 18px; margin-bottom: 12px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.5);
   }
   .rank-badge {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 54px; height: 54px; border-radius: 14px; font-size: 1.9rem; font-weight: 900;
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 58px; height: 58px; border-radius: 14px; font-size: 2rem; font-weight: 900;
     background: linear-gradient(135deg, #f59e0b, #FFC83D); color: #16111f;
     box-shadow: 0 0 20px rgba(255,200,61,.45);
   }
-  table { width: 100%; border-collapse: collapse; font-size: .79rem; font-variant-numeric: tabular-nums; margin-top: 8px; }
-  th { background: #241c33; color: #d6d2e6; padding: 6px 8px; text-align: right; border-bottom: 1px solid #3c3057; }
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px;
+  }
+  @media (max-width: 1050px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+  .kpi-card {
+    background: #100c18; border: 1px solid #34294a; border-radius: 10px; padding: 8px 11px;
+  }
+  .kpi-lbl { font-size: .72rem; color: var(--muted); font-weight: 700; }
+  .kpi-val { font-size: 1.2rem; font-weight: 900; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: .71rem; color: #c7c1dc; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .eq-chart-wrap {
+    margin-top: 12px; background: #000; border: 1px solid #352b4a; border-radius: 12px;
+    overflow: hidden; position: relative;
+  }
+  .eq-chart-head {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    padding: 7px 12px; background: #14101d; border-bottom: 1px solid #2b233c; font-size: .82rem; font-weight: 800;
+  }
+  .eq-lg {
+    position: absolute; left: 10px; top: 40px; z-index: 6; font-size: 11.5px; line-height: 1.5;
+    color: #e6e2f5; pointer-events: none; text-shadow: 0 0 6px #000; font-variant-numeric: tabular-nums;
+  }
+  .nav-tbl-wrap {
+    margin-top: 12px; background: #100c18; border: 1px solid #34294a; border-radius: 12px; padding: 10px 12px;
+  }
+  tr.has-op td:first-child { border-left: 3px solid var(--gold); }
+  tr.has-op { background: rgba(255, 200, 61, 0.05); }
+
+  table { width: 100%; border-collapse: collapse; font-size: .78rem; font-variant-numeric: tabular-nums; margin-top: 6px; }
+  th { background: #241c33; color: #d6d2e6; padding: 6px 8px; text-align: right; border-bottom: 1px solid #3c3057; position: sticky; top: 0; z-index: 2; }
   th.c, td.c { text-align: center; }
-  td { padding: 6px 8px; text-align: right; border-bottom: 1px solid rgba(60,48,87,.45); }
+  th.l, td.l { text-align: left; }
+  td { padding: 5px 8px; text-align: right; border-bottom: 1px solid rgba(60,48,87,.45); }
   .up-txt { color: var(--up); font-weight: 800; }
   .dn-txt { color: var(--dn); font-weight: 800; }
+  .short-txt { color: var(--short); font-weight: 800; }
 
-  /* 專業可移動平倉 / 條件單浮動視窗 */
+  /* 專業可移動浮動視窗（平倉視窗 + 目標槓桿試算確認視窗） */
   .float-win {
-    display: none; position: fixed; top: 90px; left: calc(50% - 230px); width: 460px; max-width: 94vw;
-    z-index: 9999; background: rgba(23, 18, 34, 0.96); backdrop-filter: blur(12px);
+    display: none; position: fixed; top: 56px; left: calc(50% - 260px); width: 520px; max-width: 95vw;
+    z-index: 9999; background: rgba(23, 18, 34, 0.98); backdrop-filter: blur(12px);
     border: 1.5px solid var(--gold); border-radius: 15px;
-    box-shadow: 0 18px 48px rgba(0,0,0,.72), 0 0 20px rgba(255,200,61,.16);
+    box-shadow: 0 18px 48px rgba(0,0,0,.78), 0 0 22px rgba(255,200,61,.18);
     overflow: hidden;
   }
   .fw-head {
@@ -2892,20 +2940,35 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   }
   .fw-body { padding: 12px 14px; }
   .fw-stats {
-    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 10px;
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px 10px;
     background: #100c17; border: 1px solid #352b4a; border-radius: 10px; padding: 8px 10px;
-    font-size: .77rem; margin-bottom: 10px; font-variant-numeric: tabular-nums;
+    font-size: .77rem; margin-bottom: 9px; font-variant-numeric: tabular-nums;
   }
-  .fw-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+  .fw-buckets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 9px; }
+  .bkt-card {
+    background: #151021; border: 1px solid #392e52; border-radius: 8px; padding: 6px 8px;
+    font-size: .74rem; line-height: 1.4; cursor: pointer; transition: all .15s;
+  }
+  .bkt-card.sel { border-color: var(--gold); background: #261d3a; box-shadow: 0 0 0 1px rgba(255,200,61,.45); }
+  .bkt-card.empty { opacity: .42; cursor: default; }
+  .fw-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 10px; }
   .fw-cond-list {
-    margin-top: 10px; max-height: 115px; overflow-y: auto; background: #100c17;
-    border: 1px solid #352b4a; border-radius: 9px; padding: 6px 9px; font-size: .76rem;
+    margin-top: 9px; max-height: 120px; overflow-y: auto; background: #100c17;
+    border: 1px solid #352b4a; border-radius: 9px; padding: 6px 9px; font-size: .75rem;
   }
   .cond-row {
     display: flex; justify-content: space-between; align-items: center; gap: 6px;
     padding: 4px 0; border-bottom: 1px solid rgba(60,48,87,.45);
   }
   .cond-row:last-child { border-bottom: none; }
+  .rb-step {
+    background: #130e1e; border-left: 3px solid var(--gold); border-radius: 6px;
+    padding: 6px 9px; margin-bottom: 6px; font-size: .78rem; line-height: 1.45;
+  }
+  .rb-warn {
+    background: rgba(245,158,11,.14); border: 1px solid rgba(245,158,11,.5); color: #fde68a;
+    border-radius: 8px; padding: 6px 10px; font-size: .76rem; margin-bottom: 8px;
+  }
 </style>
 </head>
 <body>
@@ -2936,8 +2999,10 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<!-- 需求 1：結算全方位績效分析 ＋ 互動式資產曲線 ＋ 每日淨值與操作明細表 -->
 <div class="result-banner" id="resultBanner"></div>
 
+<!-- 上方狀態列：第 4 格顯示即時「槓桿率」，回撤與勝率統一於結算揭曉 -->
 <div class="hud-grid" style="margin-bottom:12px;">
   <div class="hud-card" id="hudEqCard">
     <div class="hud-lbl">總權益 (Net Equity)</div>
@@ -2945,19 +3010,19 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
     <div class="hud-sub" id="hudRet">總報酬 +0.00%</div>
   </div>
   <div class="hud-card">
-    <div class="hud-lbl">可用資金 (Cash)</div>
+    <div class="hud-lbl">可用資金 (Free Cash)</div>
     <div class="hud-val" id="hudCash">1,000,000</div>
     <div class="hud-sub" id="hudCapUse">資金使用率 0.0%</div>
   </div>
   <div class="hud-card" id="hudPosCard">
-    <div class="hud-lbl">目前持倉 / 未實現</div>
+    <div class="hud-lbl">持倉明細 (現股 / 融資 / 融券)</div>
     <div class="hud-val" id="hudPos">空手</div>
     <div class="hud-sub" id="hudUnpnl">等待進場機會</div>
   </div>
-  <div class="hud-card">
-    <div class="hud-lbl">本局回撤 / 勝率</div>
-    <div class="hud-val" id="hudMdd">0.00%</div>
-    <div class="hud-sub" id="hudWr">已平倉 0 筆（勝率 —）</div>
+  <div class="hud-card" id="hudLevCard">
+    <div class="hud-lbl">槓桿率 (Leverage)</div>
+    <div class="hud-val" id="hudLev">0.00x 空手</div>
+    <div class="hud-sub" id="hudLevSub">總曝險 0 元</div>
   </div>
   <div class="hud-card">
     <div class="hud-lbl">累計稅費 ＋ 信用息</div>
@@ -2997,25 +3062,70 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 </div>
 
 <div class="cockpit">
+  <!-- 左側：真實盤後下單控制台 + 目標槓桿快調試算 -->
   <div class="cp-box">
     <div class="cp-title">
-      <span>🎯 下單與資金配置控制台</span>
-      <span id="estCostTxt" style="font-size:.76rem;color:#c7c1dc;font-weight:600;">預估自備款：—</span>
+      <span>🎯 盤後委託下單控制台（次日搓合成交）</span>
+      <span id="estCostTxt" style="font-size:.75rem;color:#c7c1dc;font-weight:600;">預估自備款：—</span>
+    </div>
+
+    <!-- 需求 2：目標槓桿一鍵試算列 -->
+    <div class="lev-quick-bar">
+      <span class="lbl">⚖️ 目標槓桿試算：</span>
+      <button class="pill-btn sm short" onclick="openRebalModal(-1.0)">-1.0x</button>
+      <button class="pill-btn sm" onclick="openRebalModal(0)">0x</button>
+      <button class="pill-btn sm" onclick="openRebalModal(0.5)">0.5x</button>
+      <button class="pill-btn sm" onclick="openRebalModal(1.0)">1.0x</button>
+      <button class="pill-btn sm" onclick="openRebalModal(1.5)">1.5x</button>
+      <button class="pill-btn sm" onclick="openRebalModal(2.0)">2.0x</button>
+      <button class="pill-btn sm long" onclick="openRebalModal(2.4)">2.4x</button>
+      <input type="number" id="inTargetLevQuick" class="inp" value="1.5" min="-1.1" max="2.5" step="0.1" style="width:62px;padding:3px 6px;font-size:.78rem;" />
+      <button class="pill-btn sm gold" onclick="openRebalModal(parseFloat(document.getElementById('inTargetLevQuick').value))">📐 試算調倉 (L)</button>
     </div>
 
     <div class="grid-3">
-      <button class="pill-btn active" id="modeCash" onclick="setTradeMode('cash')">💵 現股做多 (1x)</button>
-      <button class="pill-btn" id="modeMargin" onclick="setTradeMode('margin')">⚡ 融資做多 (2.5x・6成)</button>
+      <button class="pill-btn active" id="modeCash" onclick="setTradeMode('cash')">💵 現股買進 (1x)</button>
+      <button class="pill-btn" id="modeMargin" onclick="setTradeMode('margin')">⚡ 融資買進 (2.5x・6成)</button>
       <button class="pill-btn" id="modeShort" onclick="setTradeMode('short')">❄️ 融券放空 (9成保證金)</button>
+    </div>
+
+    <div class="grid-order-type">
+      <div class="field-mini">
+        <label>委託方式（看盤為收盤後）</label>
+        <select id="inOrdType" class="inp" onchange="onOrderTypeChange()">
+          <option value="mkt_open" selected>⚡ 次日開盤市價 (MKT)</option>
+          <option value="limit">🎯 限價單 (Limit・低買/高空)</option>
+          <option value="stop">🚀 突破觸價單 (Stop・站上買/破低空)</option>
+        </select>
+      </div>
+      <div class="field-mini">
+        <label id="lblOrdPx">委託價格（開盤價成交）</label>
+        <input type="number" id="inOrdPx" class="inp" step="0.05" disabled oninput="updateEstCost()" />
+      </div>
+      <div class="field-mini">
+        <label>效期</label>
+        <select id="inOrdTif" class="inp" disabled>
+          <option value="ROD" selected>ROD 當日</option>
+          <option value="GTC">GTC 持續</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid-px-btns" id="pxQuickRow" style="display:none;">
+      <button class="pill-btn sm" onclick="adjOrdPx(-0.03)">-3%</button>
+      <button class="pill-btn sm" onclick="adjOrdPx(-0.01)">-1%</button>
+      <button class="pill-btn sm" onclick="adjOrdPx(0)">昨收</button>
+      <button class="pill-btn sm" onclick="adjOrdPx(0.01)">+1%</button>
+      <button class="pill-btn sm" onclick="adjOrdPx(0.03)">+3%</button>
     </div>
 
     <div class="grid-alloc">
       <div class="field-mini">
-        <label>建倉 / 加碼張數 (1張=1000股)</label>
+        <label>委託張數 (1張=1000股)</label>
         <input type="number" id="inQty" class="inp" value="1" min="1" max="9999" step="1" oninput="updateEstCost()" />
       </div>
       <div class="field-mini">
-        <label>快速資金配置</label>
+        <label>依可用資金快速配置</label>
         <div class="grid-alloc-btns">
           <button class="pill-btn" onclick="allocPct(0.25)">25%</button>
           <button class="pill-btn" onclick="allocPct(0.50)">50%</button>
@@ -3026,16 +3136,22 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
     </div>
 
     <div class="grid-3" style="margin-bottom:0;">
-      <button class="pill-btn long" onclick="placeOrder('long')" style="padding:10px;">🔥 買進 / 加碼 (B)</button>
-      <button class="pill-btn short" onclick="placeOrder('short')" style="padding:10px;">❄️ 放空 / 加碼 (S)</button>
+      <button class="pill-btn long" onclick="submitEntryOrder('long')" style="padding:10px;">📥 委託買進 (B)</button>
+      <button class="pill-btn short" onclick="submitEntryOrder('short')" style="padding:10px;">📥 委託放空 (S)</button>
       <button class="pill-btn close" id="btnClose" onclick="openCloseModal()" style="padding:10px;" disabled>⚡ 平倉 / 條件單 (C)</button>
+    </div>
+
+    <!-- 有效掛單預覽列 -->
+    <div class="pending-box" id="pendingBox">
+      <div style="color:var(--muted);text-align:center;">目前無待成交委託單（送出委託後按「▶ 下一天」或空白鍵撮合）</div>
     </div>
   </div>
 
+  <!-- 右側：時間推進、整戶維持率與操作日誌 -->
   <div class="cp-box">
     <div class="cp-title">
       <span>⏱ 時間推進與信用風控</span>
-      <span id="sltpStatus" style="font-size:.76rem;color:#c7c1dc;font-weight:600;">有效條件單：0 筆</span>
+      <span id="sltpStatus" style="font-size:.75rem;color:#c7c1dc;font-weight:600;">委託 0｜條件單 0</span>
     </div>
     <div class="order-row">
       <button class="pill-btn next" onclick="stepDays(1)" style="flex:1.4;justify-content:center;">▶ 下一天 (+1日)</button>
@@ -3044,8 +3160,8 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
       <button class="pill-btn gold" onclick="finishRound()">🏁 結算看答案</button>
     </div>
     <div class="maint-wrap">
-      <div style="display:flex;justify-content:space-between;font-size:.78rem;font-weight:700;">
-        <span>信用維持率監控（低於 130% 強制追繳斷頭）</span>
+      <div style="display:flex;justify-content:space-between;font-size:.77rem;font-weight:700;gap:6px;">
+        <span>整戶維持率（收盤 &lt;130% 追繳，T+2 斷頭）</span>
         <span id="maintVal" style="color:#86efac;">無信用部位（安全）</span>
       </div>
       <div class="maint-track"><div class="maint-fill" id="maintFill"></div></div>
@@ -3060,7 +3176,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
     <table>
       <thead>
         <tr>
-          <th class="c">#</th><th class="c">模式</th><th class="c">進場日</th><th>進場價</th>
+          <th class="c">#</th><th class="c">帳別</th><th class="c">進場日</th><th>進場均價</th>
           <th class="c">出場日</th><th>出場價</th><th>張數</th><th>稅費+息</th><th>淨報酬%</th><th>淨損益(元)</th><th class="c">原因</th>
         </tr>
       </thead>
@@ -3069,25 +3185,52 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- 專業可移動平倉 / 條件單浮動視窗 -->
+<!-- 專業可移動平倉 / 條件單 / 現金還融資 / 調槓桿浮動視窗 -->
 <div class="float-win" id="closeModal">
   <div class="fw-head" id="closeModalHead">
-    <span style="font-weight:900;color:var(--gold);font-size:.9rem;">⚡ 專業平倉 &amp; 智慧條件單（可拖曳移動）</span>
+    <span style="font-weight:900;color:var(--gold);font-size:.9rem;">⚡ 分帳平倉、智慧條件單 &amp; 調槓桿（可拖曳）</span>
     <button class="pill-btn sm" onclick="hideCloseModal()">✕</button>
   </div>
   <div class="fw-body">
     <div class="fw-stats" id="fwStats"></div>
+
+    <div style="font-size:.72rem;color:var(--muted);font-weight:700;margin-bottom:4px;">選擇要平倉／設定條件單的帳別（點擊切換）：</div>
+    <div class="fw-buckets" id="fwBuckets"></div>
+
     <div class="fw-tabs">
-      <button class="pill-btn active" id="tabMkt" onclick="switchFwTab('mkt')" style="justify-content:center;">⚡ 市價立即平倉</button>
-      <button class="pill-btn" id="tabCond" onclick="switchFwTab('cond')" style="justify-content:center;">🎯 掛出智慧條件單</button>
+      <button class="pill-btn active sm" id="tabMkt" onclick="switchFwTab('mkt')" style="justify-content:center;">⚡ 委託平倉</button>
+      <button class="pill-btn sm" id="tabCond" onclick="switchFwTab('cond')" style="justify-content:center;">🎯 條件單</button>
+      <button class="pill-btn sm" id="tabPay" onclick="switchFwTab('pay')" style="justify-content:center;">💰 還融資</button>
+      <button class="pill-btn sm gold" onclick="openRebalModal()" style="justify-content:center;">⚖️ 調槓桿</button>
     </div>
 
-    <!-- 分頁 1：市價立即平倉 -->
+    <!-- 分頁 1：次日開盤市價 / 限價平倉 -->
     <div id="fwMktPane">
+      <div class="grid-order-type" style="margin-bottom:8px;">
+        <div class="field-mini">
+          <label>平倉委託方式</label>
+          <select id="fwCloseOrdType" class="inp" onchange="onCloseOrdTypeChange()">
+            <option value="mkt_open" selected>⚡ 次日開盤市價</option>
+            <option value="limit">🎯 限價平倉 (Limit)</option>
+          </select>
+        </div>
+        <div class="field-mini">
+          <label id="lblFwClosePx">平倉限價</label>
+          <input type="number" id="fwClosePx" class="inp" step="0.05" disabled oninput="updateClosePreview()" />
+        </div>
+        <div class="field-mini">
+          <label>效期</label>
+          <select id="fwCloseTif" class="inp" disabled>
+            <option value="ROD" selected>ROD 當日</option>
+            <option value="GTC">GTC 持續</option>
+          </select>
+        </div>
+      </div>
+
       <div class="grid-alloc" style="margin-bottom:8px;">
         <div class="field-mini">
           <label>平倉張數</label>
-          <input type="number" id="fwMktQty" class="inp" value="1" min="1" step="1" oninput="updateMktPreview()" />
+          <input type="number" id="fwMktQty" class="inp" value="1" min="1" step="1" oninput="updateClosePreview()" />
         </div>
         <div class="field-mini">
           <label>快速減碼比例</label>
@@ -3099,15 +3242,15 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
           </div>
         </div>
       </div>
-      <div id="fwMktPrev" style="font-size:.77rem;color:#c7c1dc;margin-bottom:9px;">—</div>
-      <button class="pill-btn close" onclick="execMktClose()" style="width:100%;justify-content:center;padding:9px;">⚡ 確認市價平倉</button>
+      <div id="fwMktPrev" style="font-size:.76rem;color:#c7c1dc;margin-bottom:9px;">—</div>
+      <button class="pill-btn close" onclick="submitCloseOrder()" style="width:100%;justify-content:center;padding:9px;">📥 送出平倉委託（次日撮合）</button>
     </div>
 
     <!-- 分頁 2：智慧條件單 -->
     <div id="fwCondPane" style="display:none;">
       <div style="display:grid;grid-template-columns:1.25fr 1fr 0.85fr;gap:8px;margin-bottom:8px;">
         <div class="field-mini">
-          <label>條件單類型</label>
+          <label>條件單類型（盤中觸價）</label>
           <select id="fwCondType" class="inp" onchange="onCondTypeChange()">
             <option value="sl">🛑 觸價停損 (Stop)</option>
             <option value="tp">🎉 觸價停利 (Limit)</option>
@@ -3132,8 +3275,82 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
       <button class="pill-btn gold" onclick="addCondOrder()" style="width:100%;justify-content:center;padding:9px;">📌 掛出條件單（繪製於 K 線）</button>
     </div>
 
-    <!-- 有效條件單清單 -->
+    <!-- 分頁 3：融資現金償還 -->
+    <div id="fwPayPane" style="display:none;">
+      <div class="grid-alloc" style="margin-bottom:8px;">
+        <div class="field-mini">
+          <label>償還融資轉現股（張）</label>
+          <input type="number" id="fwPayQty" class="inp" value="1" min="1" step="1" oninput="updatePayPreview()" />
+        </div>
+        <div class="field-mini">
+          <label>快速償還比例</label>
+          <div class="grid-alloc-btns">
+            <button class="pill-btn sm" onclick="setPayQty(0.25)">25%</button>
+            <button class="pill-btn sm" onclick="setPayQty(0.50)">50%</button>
+            <button class="pill-btn sm" onclick="setPayQty(0.75)">75%</button>
+            <button class="pill-btn sm" onclick="setPayQty(1.00)">可還上限</button>
+          </div>
+        </div>
+      </div>
+      <div id="fwPayPrev" style="font-size:.76rem;color:#c7c1dc;margin-bottom:9px;">—</div>
+      <button class="pill-btn gold" id="btnExecPay" onclick="execMarginPaydown()" style="width:100%;justify-content:center;padding:9px;">💰 立即現金償還融資（轉現股・零稅費）</button>
+    </div>
+
+    <!-- 有效委託單 + 條件單清單 -->
     <div class="fw-cond-list" id="fwCondList"></div>
+  </div>
+</div>
+
+<!-- 需求 2：目標槓桿自動調倉試算與確認視窗 -->
+<div class="float-win" id="rebalModal" style="width:540px;top:64px;left:calc(50% - 270px);z-index:10010;">
+  <div class="fw-head" id="rebalModalHead">
+    <span style="font-weight:900;color:var(--gold);font-size:.92rem;">⚖️ 目標槓桿自動試算與調倉確認（可拖曳）</span>
+    <button class="pill-btn sm" onclick="hideRebalModal()">✕</button>
+  </div>
+  <div class="fw-body">
+    <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:9px;">
+      <button class="pill-btn sm short" onclick="setRbTarget(-1.0)">-1.0x</button>
+      <button class="pill-btn sm short" onclick="setRbTarget(-0.5)">-0.5x</button>
+      <button class="pill-btn sm" onclick="setRbTarget(0)">0x 清倉</button>
+      <button class="pill-btn sm" onclick="setRbTarget(0.5)">0.5x</button>
+      <button class="pill-btn sm" onclick="setRbTarget(1.0)">1.0x</button>
+      <button class="pill-btn sm" onclick="setRbTarget(1.5)">1.5x</button>
+      <button class="pill-btn sm" onclick="setRbTarget(2.0)">2.0x</button>
+      <button class="pill-btn sm long" onclick="setRbTarget(2.4)">2.4x</button>
+    </div>
+
+    <div class="grid-order-type" style="margin-bottom:9px;">
+      <div class="field-mini">
+        <label>目標槓桿（負=放空 / 正=做多）</label>
+        <input type="number" id="rbTargetLev" class="inp" value="1.0" min="-1.1" max="2.5" step="0.1" oninput="computeRebalancePreview()" />
+      </div>
+      <div class="field-mini">
+        <label>調倉委託方式</label>
+        <select id="rbOrdType" class="inp" onchange="onRbOrdTypeChange()">
+          <option value="mkt_open" selected>⚡ 次日開盤市價</option>
+          <option value="limit">🎯 指定限價</option>
+        </select>
+      </div>
+      <div class="field-mini">
+        <label id="lblRbPx">試算價格（收盤）</label>
+        <input type="number" id="rbOrdPx" class="inp" step="0.05" disabled oninput="computeRebalancePreview()" />
+      </div>
+    </div>
+
+    <div class="fw-stats" id="rbStats"></div>
+    <div id="rbWarnBox" style="display:none;" class="rb-warn"></div>
+
+    <div style="font-size:.75rem;color:var(--gold);font-weight:800;margin-bottom:5px;">📋 系統建議操作步驟（按下確認後才會送出次日委託）：</div>
+    <div id="rbSteps" style="max-height:155px;overflow-y:auto;margin-bottom:8px;"></div>
+
+    <label style="font-size:.75rem;color:#cbd5e1;display:flex;align-items:center;gap:6px;margin-bottom:10px;cursor:pointer;">
+      <input type="checkbox" id="rbClearPending" checked /> 送出前自動清除原有待成交委託單（避免重複計算部位）
+    </label>
+
+    <div style="display:grid;grid-template-columns:1.35fr 1fr;gap:8px;">
+      <button class="pill-btn gold" id="btnConfirmRebal" onclick="confirmRebalance()" style="justify-content:center;padding:10px;">✅ 確認送出上述委託</button>
+      <button class="pill-btn" onclick="hideRebalModal()" style="justify-content:center;padding:10px;">🤔 再想想 / 調整倉位</button>
+    </div>
   </div>
 </div>
 
@@ -3141,33 +3358,109 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 const BUILTIN_DATA = __INIT_DATA__;
 const UP = '#ff4d5a', DN = '#22c55e', GOLD = '#FFC83D';
 const MA_COLS = { 5: '#fbbf24', 10: '#60a5fa', 20: '#c084fc', 60: '#34d399', 240: '#f472b6' };
+const BUCKET_META = {
+  cash:   { name: '現股多', icon: '💵', dir: 'long' },
+  margin: { name: '融資多', icon: '⚡', dir: 'long' },
+  short:  { name: '融券空', icon: '❄️', dir: 'short' }
+};
 const chartMeta = { idx: null, stk: null };
 
-let rawIdxBars = [], rawStkBars = [], rawStkName = '00631L.TW', rawIdxName = '加權指數 (^TWII)';
+let rawIdxBars = [], rawStkBars = [], rawStkName = '00631L.TW', rawIdxName = '加權指數 (^TWII)', idxIsAmount = true;
 let alignedIdx = [], alignedStk = [];
 let idxChart = null, stkChart = null, idxCs = null, stkCs = null, idxVs = null, stkVs = null;
-let idxMaSer = {}, stkMaSer = {}, priceLines = [], autoTimer = null, condIdSeq = 1;
+let idxMaSer = {}, stkMaSer = {}, priceLines = [], autoTimer = null, ordIdSeq = 1;
+let eqChart = null, navTableFilter = 'all';
+let fwSelectedBucket = 'margin', currentRebalPlan = null;
 
 const G = {
   active: false, finished: false, isInfinite: false,
   startIdx: 0, curIdx: 0, endIdx: 0, roundLen: 60,
-  initCap: 1000000, cash: 1000000, peakEq: 1000000, mdd: 0,
-  totalFeeTax: 0, totalCreditCost: 0, mode: 'cash', pos: null,
-  condOrders: [], // [{ id, type:'sl'|'tp'|'trail', triggerPrice, trailPct, qty }]
+  initCap: 1000000, cash: 1000000, peakEq: 1000000, mdd: 0, maxLev: 0,
+  totalFeeTax: 0, totalCreditCost: 0, mode: 'cash',
+  book: { cash: null, margin: null, short: null },
+  pendingOrders: [],
+  condOrders: [],
+  marginCallDays: 0,
   trades: [], markers: [], events: [],
-  feeRate: 0.001425 * 0.6, taxRate: 0.001, marginRatio: 0.60, marginRate: 0.065, shortFeeRate: 0.0008, shortMarginRatio: 0.90
+  navHistory: [], // 每日淨值與操作歷史（供結算淨值曲線與明細表使用）
+  feeRate: 0.001425 * 0.6, minFee: 20, taxRate: 0.001,
+  marginRatio: 0.60, marginRate: 0.065, shortFeeRate: 0.0008, shortMarginRatio: 0.90,
+  is2xEtf: true
 };
 
 const fmtN = (v) => Math.round(v).toLocaleString('zh-TW');
 const fmtP = (v) => Number(v).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtVol = (v, isAmt) => {
+  if (!v || v <= 0) return '--';
+  if (isAmt) return v >= 1e12 ? `${(v / 1e12).toFixed(2)}兆` : `${Math.round(v / 1e8).toLocaleString('en')}億`;
+  return v >= 1e8 ? `${(v / 1e8).toFixed(1)}億` : (v >= 1e4 ? `${Math.round(v / 1e4).toLocaleString('en')}萬` : `${Math.round(v).toLocaleString('en')}`);
+};
+const calcFee = (amt) => Math.max(G.minFee, amt * G.feeRate);
 const calDaysBetween = (d1, d2) => {
   const a = Date.parse(d1 + 'T00:00:00Z'), b = Date.parse(d2 + 'T00:00:00Z');
   return (Number.isFinite(a) && Number.isFinite(b)) ? Math.max(0, Math.round((b - a) / 86400000)) : 0;
 };
+const getCurBar = () => alignedStk[G.curIdx] || null;
+const getCurPrice = () => alignedStk[G.curIdx] ? alignedStk[G.curIdx].close : 0;
+const getReservedCash = () => G.pendingOrders.reduce((s, o) => s + (o.reserved || 0), 0);
+const getFreeCash = () => Math.max(0, G.cash - getReservedCash());
+const hasAnyPos = () => !!(G.book.cash || G.book.margin || G.book.short);
 
-// 需求 2：結構化操作紀錄，盲測顯示 [D+X]，結算後自動轉為 [YYYY-MM-DD]
+function getMarginTotalInt(m, refDate) {
+  if (!m || m.loan <= 0) return 0;
+  const d = calDaysBetween(m.lastIntDate, refDate);
+  return m.accruedInt + m.loan * G.marginRate * (d / 365.0);
+}
+function settleMarginAccrual(m, curDate) {
+  if (!m) return;
+  if (m.loan > 0) {
+    const d = calDaysBetween(m.lastIntDate, curDate);
+    if (d > 0) m.accruedInt += m.loan * G.marginRate * (d / 365.0);
+  }
+  m.lastIntDate = curDate;
+}
+
+// ---------- 每日淨值快照與操作整合紀錄 ----------
+function ensureTodayNavSnapshot() {
+  const bar = getCurBar();
+  if (!bar) return null;
+  let snap = G.navHistory.length && G.navHistory[G.navHistory.length - 1].idx === G.curIdx
+    ? G.navHistory[G.navHistory.length - 1]
+    : null;
+  const prevEq = G.navHistory.length
+    ? (snap ? (G.navHistory.length >= 2 ? G.navHistory[G.navHistory.length - 2].equity : G.initCap) : G.navHistory[G.navHistory.length - 1].equity)
+    : G.initCap;
+  const { equity, netLev } = computePortfolioTotals();
+  if (equity > G.peakEq) G.peakEq = equity;
+  const dd = G.peakEq > 0 ? (equity / G.peakEq - 1) * 100 : 0;
+  const startClose = alignedStk[G.startIdx] ? alignedStk[G.startIdx].close : bar.close;
+  const bhEquity = startClose > 0 ? G.initCap * (bar.close / startClose) : G.initCap;
+  const dailyRet = prevEq > 0 ? (equity / prevEq - 1) * 100 : 0;
+  const cumRet = G.initCap > 0 ? (equity / G.initCap - 1) * 100 : 0;
+
+  if (!snap) {
+    snap = {
+      idx: G.curIdx, dayNum: G.curIdx - G.startIdx, dayTag: `D+${G.curIdx - G.startIdx}`,
+      date: bar.time, close: bar.close, equity, bhEquity, dailyRet, cumRet, dd, netLev, ops: [], opTypes: []
+    };
+    G.navHistory.push(snap);
+  } else {
+    snap.close = bar.close; snap.equity = equity; snap.bhEquity = bhEquity;
+    snap.dailyRet = dailyRet; snap.cumRet = cumRet; snap.dd = dd; snap.netLev = netLev;
+  }
+  return snap;
+}
+
+function recordNavOp(shortText, opType) {
+  const snap = ensureTodayNavSnapshot();
+  if (!snap) return;
+  snap.ops.push(shortText);
+  if (opType) snap.opTypes.push(opType);
+}
+
+// 結構化操作紀錄：盲測顯示 [D+X]，結算後自動轉為 [YYYY-MM-DD]
 function logEvent(msg, includeDate = true) {
-  const bar = alignedStk[G.curIdx];
+  const bar = getCurBar();
   G.events.unshift({
     dayTag: `D+${G.curIdx - G.startIdx}`,
     dateStr: bar ? bar.time : '',
@@ -3235,7 +3528,7 @@ async function parseFileToBars(file) {
   const cH = findCol(sample, ['最高價元','最高價','最高','high']);
   const cL = findCol(sample, ['最低價元','最低價','最低','low']);
   const cC = findCol(sample, ['收盤價元','收盤價','收盤','close']);
-  const cV = findCol(sample, ['成交量張','成交量','成交金額','volume']);
+  const cV = findCol(sample, ['成交金額','成交值','成交量張','成交量','成交股數','量','volume','vol','turnover','amount']);
   if (!cD || !cC) throw new Error('找不到日期或收盤價欄位');
   const map = new Map();
   for (const r of rows) {
@@ -3244,7 +3537,7 @@ async function parseFileToBars(file) {
     const o = Number.isFinite(toNum(r[cO])) ? toNum(r[cO]) : c;
     const h = Number.isFinite(toNum(r[cH])) ? toNum(r[cH]) : Math.max(o, c);
     const l = Number.isFinite(toNum(r[cL])) ? toNum(r[cL]) : Math.min(o, c);
-    const v = Number.isFinite(toNum(r[cV])) ? toNum(r[cV]) : 0;
+    const v = Number.isFinite(toNum(r[cV])) ? Math.max(0, toNum(r[cV])) : 0;
     map.set(dt, { time: dt, open: o, high: h, low: l, close: c, volume: v });
   }
   return { name: file.name.replace(/\.[^.]+$/, ''), bars: Array.from(map.values()).sort((a,b) => a.time.localeCompare(b.time)) };
@@ -3255,20 +3548,22 @@ function alignDatasets() {
   alignedIdx = []; alignedStk = [];
   for (const sb of rawStkBars) { const ib = idxMap.get(sb.time); if (ib) { alignedIdx.push(ib); alignedStk.push(sb); } }
   const isEtf = /^00\d+|ETF|正2|反1/i.test(rawStkName);
+  G.is2xEtf = /00631L|00675L|00663L|00685L|正2/i.test(rawStkName);
   G.taxRate = isEtf ? 0.001 : 0.003;
-  document.getElementById('hudTaxRule').textContent = `手續費6折｜${isEtf ? 'ETF 稅 0.1%' : '個股稅 0.3%'}`;
+  document.getElementById('hudTaxRule').textContent = `手續費6折(低消20)｜${isEtf ? 'ETF 稅 0.1%' : '個股稅 0.3%'}`;
 }
 
 function loadBuiltInData() {
   rawIdxBars = BUILTIN_DATA.idx || []; rawStkBars = BUILTIN_DATA.stk || [];
   rawIdxName = BUILTIN_DATA.idxName || '加權指數 (^TWII)'; rawStkName = BUILTIN_DATA.stkName || '00631L.TW';
+  idxIsAmount = !!BUILTIN_DATA.idxIsAmount;
   alignDatasets();
   document.getElementById('lblIdxFile').className = 'file-lbl ok';
   document.getElementById('lblStkFile').className = 'file-lbl ok';
   startNewRound();
 }
 
-// ---------- 圖表初始化（成交量獨立於右軸價格） ----------
+// ---------- 圖表初始化（需求 3：使用具名獨立量能軸 'vol' 避免成交量消失） ----------
 function makeSingleChart(containerId) {
   const el = document.getElementById(containerId);
   const ch = LightweightCharts.createChart(el, {
@@ -3279,20 +3574,19 @@ function makeSingleChart(containerId) {
   });
   const cs = ch.addCandlestickSeries({ upColor: UP, downColor: DN, borderUpColor: UP, borderDownColor: DN, wickUpColor: UP, wickDownColor: DN });
   cs.priceScale().applyOptions({ scaleMargins: { top: 0.14, bottom: 0.24 } });
-  const vs = ch.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: '', lastValueVisible: false, priceLineVisible: false });
-  vs.priceScale().applyOptions({ scaleMargins: { top: 0.80, bottom: 0 } });
+  const vs = ch.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false });
+  ch.priceScale('vol').applyOptions({ scaleMargins: { top: 0.80, bottom: 0 }, visible: false, autoScale: true });
   const maSer = {};
   for (const p in MA_COLS) maSer[p] = ch.addLineSeries({ color: MA_COLS[p], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   return { ch, cs, vs, maSer };
 }
 
-// 需求 1：強制重設 X 軸位置與 Y 軸 autoScale，確保新開局直接就定位
-function resetChartViewport(chart, cs, vs, containerId, n) {
+function resetChartViewport(chart, cs, containerId, n) {
   const el = document.getElementById(containerId);
   if (el && el.clientWidth > 0) chart.applyOptions({ width: el.clientWidth });
   chart.priceScale('right').applyOptions({ autoScale: true });
   cs.priceScale().applyOptions({ autoScale: true, scaleMargins: { top: 0.14, bottom: 0.24 } });
-  vs.priceScale().applyOptions({ autoScale: true, scaleMargins: { top: 0.80, bottom: 0 } });
+  chart.priceScale('vol').applyOptions({ autoScale: true, scaleMargins: { top: 0.80, bottom: 0 }, visible: false });
   chart.timeScale().resetTimeScale();
   chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 55), to: n + 3 });
 }
@@ -3303,12 +3597,13 @@ function updateLegend(meta, timeKey) {
   const b = meta.bars[i], prev = i > 0 ? meta.bars[i - 1] : b;
   const chg = b.close - prev.close, pct = prev.close ? (chg / prev.close * 100) : 0, c = chg >= 0 ? UP : DN;
   const dLabel = meta.blind ? (meta.timeToRel.get(b.time) || '') : b.time;
+  const vStr = meta.isAmt ? `金額 ${fmtVol(b.volume, true)}` : `量 ${fmtVol(b.volume, false)}`;
   const maHtml = [5, 10, 20, 60, 240].map(p => {
     const v = meta.maMaps[p].get(b.time);
     return `<span style="color:${MA_COLS[p]};font-weight:700;margin-right:8px;">MA${p} ${v != null ? fmtP(v) : '--'}</span>`;
   }).join('');
   document.getElementById(meta.legendId).innerHTML =
-    `<b style="color:#fff">${dLabel}</b> 開 ${fmtP(b.open)} 高 ${fmtP(b.high)} 低 ${fmtP(b.low)} 收 <b style="color:${c}">${fmtP(b.close)}</b> <span style="color:${c}">(${chg>=0?'+':''}${pct.toFixed(2)}%)</span><br>${maHtml}`;
+    `<b style="color:#fff">${dLabel}</b> 開 ${fmtP(b.open)} 高 ${fmtP(b.high)} 低 ${fmtP(b.low)} 收 <b style="color:${c}">${fmtP(b.close)}</b> <span style="color:${c}">(${chg>=0?'+':''}${pct.toFixed(2)}%)</span> ${vStr}<br>${maHtml}`;
 }
 
 function initCharts() {
@@ -3320,6 +3615,10 @@ function initCharts() {
   window.addEventListener('resize', () => {
     idxChart.applyOptions({ width: document.getElementById('idxChartEl').clientWidth });
     stkChart.applyOptions({ width: document.getElementById('stkChartEl').clientWidth });
+    if (eqChart) {
+      const ec = document.getElementById('eqChartEl');
+      if (ec && ec.clientWidth > 0) eqChart.applyOptions({ width: ec.clientWidth });
+    }
   });
 }
 
@@ -3346,7 +3645,11 @@ function renderOneChart(bars, cs, vs, maSer, chart, containerId, legendId, quote
     timeScale: { tickMarkFormatter: (t) => blind ? (timeToRel.get(t) || '') : String(t) }
   });
   cs.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
-  vs.setData(bars.map((b, i) => ({ time: b.time, value: b.volume, color: b.close >= (i ? bars[i-1].close : b.open) ? 'rgba(255,77,90,.55)' : 'rgba(34,197,94,.55)' })));
+  vs.setData(bars.map((b, i) => ({
+    time: b.time,
+    value: Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0,
+    color: b.close >= (i ? bars[i-1].close : b.open) ? 'rgba(255,77,90,.55)' : 'rgba(34,197,94,.55)'
+  })));
 
   const maMaps = {};
   for (const p of [5, 10, 20, 60, 240]) {
@@ -3357,19 +3660,32 @@ function renderOneChart(bars, cs, vs, maSer, chart, containerId, legendId, quote
   if (isStock) {
     cs.setMarkers(G.markers);
     priceLines.forEach(pl => { try { cs.removePriceLine(pl); } catch (_) {} }); priceLines = [];
-    if (G.pos) {
-      priceLines.push(cs.createPriceLine({ price: G.pos.avgPrice, color: GOLD, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `成本 ${G.pos.avgPrice.toFixed(2)}` }));
-      for (const co of G.condOrders) {
-        const col = co.type === 'tp' ? '#22c55e' : (co.type === 'trail' ? '#f59e0b' : '#ff4d5a');
-        const lbl = co.type === 'tp' ? `停利 ${co.qty}張` : (co.type === 'trail' ? `移停 ${co.qty}張` : `停損 ${co.qty}張`);
-        priceLines.push(cs.createPriceLine({ price: co.triggerPrice, color: col, lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: `${lbl} @${co.triggerPrice.toFixed(2)}` }));
-      }
+    if (G.book.cash) priceLines.push(cs.createPriceLine({ price: G.book.cash.avgPrice, color: GOLD, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `現股均 ${G.book.cash.avgPrice.toFixed(2)}` }));
+    if (G.book.margin) priceLines.push(cs.createPriceLine({ price: G.book.margin.avgPrice, color: '#fb923c', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `融資均 ${G.book.margin.avgPrice.toFixed(2)}` }));
+    if (G.book.short) priceLines.push(cs.createPriceLine({ price: G.book.short.avgPrice, color: '#38bdf8', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `融券均 ${G.book.short.avgPrice.toFixed(2)}` }));
+    for (const po of G.pendingOrders) {
+      if (po.orderType === 'mkt_open' || !po.price) continue;
+      const bm = BUCKET_META[po.bucket];
+      const act = po.action === 'open' ? (bm.dir === 'long' ? '委買' : '委空') : '委平';
+      const tp = po.orderType === 'stop' ? '觸價' : '限價';
+      priceLines.push(cs.createPriceLine({
+        price: po.price, color: po.action === 'open' ? '#60a5fa' : '#c084fc', lineWidth: 1, lineStyle: 3, axisLabelVisible: true,
+        title: `${act}${tp} ${po.qty}張 @${po.price.toFixed(2)}`
+      }));
+    }
+    for (const co of G.condOrders) {
+      const col = co.type === 'tp' ? '#22c55e' : (co.type === 'trail' ? '#f59e0b' : '#ff4d5a');
+      const lbl = co.type === 'tp' ? `停利` : (co.type === 'trail' ? `移停` : `停損`);
+      priceLines.push(cs.createPriceLine({
+        price: co.triggerPrice, color: col, lineWidth: 1, lineStyle: 1, axisLabelVisible: true,
+        title: `${BUCKET_META[co.bucket].name}${lbl} ${co.qty}張 @${co.triggerPrice.toFixed(2)}`
+      }));
     }
   }
 
   const n = bars.length;
   if (resetView || !oldRange) {
-    const snap = () => resetChartViewport(chart, cs, vs, containerId, n);
+    const snap = () => resetChartViewport(chart, cs, containerId, n);
     snap();
     requestAnimationFrame(snap);
     setTimeout(() => { if (G.active && G.curIdx + 1 === n) snap(); }, 120);
@@ -3379,9 +3695,9 @@ function renderOneChart(bars, cs, vs, maSer, chart, containerId, legendId, quote
 
   const last = bars[n - 1], prev = n > 1 ? bars[n - 2] : last, chg = last.close - prev.close, pct = prev.close ? (chg / prev.close * 100) : 0, c = chg >= 0 ? UP : DN;
   if (isStock) {
-    if (G.pos) {
-      const mkt = last.close * G.pos.qty * 1000, ent = G.pos.avgPrice * G.pos.qty * 1000;
-      const unPnl = G.pos.dir === 'long' ? (mkt - ent) : (ent - mkt), unPct = G.pos.ownCap > 0 ? (unPnl / G.pos.ownCap * 100) : 0;
+    const { unPnl, totalOwnCap } = computePortfolioTotals();
+    if (hasAnyPos()) {
+      const unPct = totalOwnCap > 0 ? (unPnl / totalOwnCap * 100) : 0;
       document.getElementById(quoteId).innerHTML = `<span style="color:${unPct>=0?UP:DN}">未實現損益 ${unPct>=0?'+':''}${unPct.toFixed(2)}%</span>`;
     } else {
       document.getElementById(quoteId).innerHTML = `<span style="color:var(--muted)">空手 (0.00%)</span>`;
@@ -3390,7 +3706,7 @@ function renderOneChart(bars, cs, vs, maSer, chart, containerId, legendId, quote
     document.getElementById(quoteId).innerHTML = `<span style="color:${c}">${fmtP(last.close)} (${chg>=0?'+':''}${pct.toFixed(2)}%)</span>`;
   }
 
-  const meta = { bars, idxMap, timeToRel, maMaps, legendId, blind };
+  const meta = { bars, idxMap, timeToRel, maMaps, legendId, blind, isAmt: !isStock && idxIsAmount };
   chartMeta[isStock ? 'stk' : 'idx'] = meta;
   updateLegend(meta, null);
 }
@@ -3408,11 +3724,11 @@ function renderBothCharts(shiftDelta = 0, resetView = false) {
 function stopAuto() { if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('btnAuto').textContent = '⏯ 自動'; } }
 
 function startNewRound() {
-  stopAuto(); hideCloseModal();
+  stopAuto(); hideCloseModal(); hideRebalModal();
+  if (eqChart) { try { eqChart.remove(); } catch (_) {} eqChart = null; }
   if (alignedStk.length < 130) return alert('對齊後資料不足 130 根，請上傳較長區間的檔案或使用內建資料。');
   G.initCap = Math.max(100000, (parseFloat(document.getElementById('inInitCap').value) || 100) * 10000);
 
-  // 需求 3：支援「無限」模式
   const rawDays = document.getElementById('inRoundDays').value;
   G.isInfinite = (rawDays === '0');
   G.roundLen = G.isInfinite ? 0 : (parseInt(rawDays, 10) || 60);
@@ -3425,169 +3741,658 @@ function startNewRound() {
   G.startIdx = minStart + Math.floor(Math.random() * (maxStart - minStart));
   G.curIdx = G.startIdx;
   G.endIdx = G.isInfinite ? (alignedStk.length - 1) : (G.startIdx + G.roundLen);
-  G.active = true; G.finished = false; G.cash = G.initCap; G.peakEq = G.initCap; G.mdd = 0;
-  G.totalFeeTax = 0; G.totalCreditCost = 0; G.pos = null; G.condOrders = []; G.trades = []; G.markers = []; G.events = [];
+  G.active = true; G.finished = false;
+  G.cash = G.initCap; G.peakEq = G.initCap; G.mdd = 0; G.maxLev = 0;
+  G.totalFeeTax = 0; G.totalCreditCost = 0;
+  G.book = { cash: null, margin: null, short: null };
+  G.pendingOrders = []; G.condOrders = []; G.marginCallDays = 0;
+  G.trades = []; G.markers = []; G.events = []; G.navHistory = [];
+
+  ensureTodayNavSnapshot();
 
   document.getElementById('resultBanner').style.display = 'none';
+  document.getElementById('resultBanner').innerHTML = '';
+  document.getElementById('inOrdType').value = 'mkt_open';
+  onOrderTypeChange();
   const roundTxt = G.isInfinite ? '無限模式（手動點擊結算）' : `預計推演 ${G.roundLen} 個交易日`;
-  logEvent(`🎲 新開一局！初始資金 ${fmtN(G.initCap)} 元，${roundTxt}。進場後按 C 可開啟平倉與條件單視窗。`);
+  logEvent(`🎲 新開一局！初始資金 ${fmtN(G.initCap)} 元，${roundTxt}。可直接點選「⚖️ 目標槓桿試算」或手動送出委託，按空白鍵於次日撮合。`);
   setTradeMode('cash');
   renderBothCharts(0, true);
   refreshHUD();
   renderTradeLog();
 }
 
+// ---------- 下單模式、價格與預估槓桿計算 ----------
 function setTradeMode(m) {
   G.mode = m;
   ['modeCash','modeMargin','modeShort'].forEach(id => document.getElementById(id).classList.remove('active'));
   document.getElementById(m === 'cash' ? 'modeCash' : (m === 'margin' ? 'modeMargin' : 'modeShort')).classList.add('active');
   updateEstCost();
 }
-function getCurPrice() { return alignedStk[G.curIdx] ? alignedStk[G.curIdx].close : 0; }
-function unitCashRequired(price, mode) {
-  const amt = price * 1000;
-  if (mode === 'cash') return amt * (1 + G.feeRate);
-  if (mode === 'margin') return amt * (1 - G.marginRatio + G.feeRate);
-  return amt * (G.shortMarginRatio + G.feeRate + G.taxRate + G.shortFeeRate);
-}
-function allocPct(ratio) {
-  const p = getCurPrice(); if (!p || !G.active || G.finished) return;
-  document.getElementById('inQty').value = Math.max(1, Math.floor((G.cash * ratio) / unitCashRequired(p, G.mode)));
+
+function onOrderTypeChange() {
+  const ot = document.getElementById('inOrdType').value;
+  const pxEl = document.getElementById('inOrdPx'), tifEl = document.getElementById('inOrdTif');
+  const lbl = document.getElementById('lblOrdPx'), qRow = document.getElementById('pxQuickRow');
+  const p = getCurPrice();
+  if (ot === 'mkt_open') {
+    pxEl.disabled = true; tifEl.disabled = true; tifEl.value = 'ROD';
+    pxEl.value = p ? p.toFixed(2) : '';
+    lbl.textContent = '委託價格（次日開盤成交）';
+    qRow.style.display = 'none';
+  } else {
+    pxEl.disabled = false; tifEl.disabled = false;
+    if (p) pxEl.value = p.toFixed(2);
+    lbl.textContent = ot === 'limit' ? '限價委託價' : '突破觸發價';
+    qRow.style.display = 'grid';
+  }
   updateEstCost();
 }
+
+function adjOrdPx(pct) {
+  const p = getCurPrice(); if (!p) return;
+  document.getElementById('inOrdPx').value = (p * (1 + pct)).toFixed(2);
+  updateEstCost();
+}
+
+function unitCashRequired(price, bucket) {
+  const amt = price * 1000;
+  if (bucket === 'cash') return amt * (1 + G.feeRate);
+  if (bucket === 'margin') return amt * (1 - G.marginRatio + G.feeRate);
+  return amt * (G.shortMarginRatio + G.feeRate + G.taxRate + G.shortFeeRate);
+}
+
+function getOrderEvalPrice() {
+  const ot = document.getElementById('inOrdType').value;
+  if (ot === 'mkt_open') return getCurPrice();
+  const v = parseFloat(document.getElementById('inOrdPx').value);
+  return (Number.isFinite(v) && v > 0) ? v : getCurPrice();
+}
+
+function allocPct(ratio) {
+  const p = getOrderEvalPrice(); if (!p || !G.active || G.finished) return;
+  const free = getFreeCash();
+  const maxLots = Math.floor((free * ratio) / unitCashRequired(p, G.mode));
+  document.getElementById('inQty').value = Math.max(1, maxLots);
+  updateEstCost();
+}
+
 function updateEstCost() {
-  const p = getCurPrice(), q = Math.max(1, parseInt(document.getElementById('inQty').value, 10) || 1); if (!p) return;
-  document.getElementById('estCostTxt').textContent = `預估需自備款：${fmtN(unitCashRequired(p, G.mode) * q)} 元（可用 ${fmtN(G.cash)} 元）`;
+  const p = getOrderEvalPrice(); if (!p) return;
+  const q = Math.max(1, parseInt(document.getElementById('inQty').value, 10) || 1);
+  const need = unitCashRequired(p, G.mode) * q;
+  const { equity, netVal } = computePortfolioTotals();
+  const deltaExp = (G.mode === 'short' ? -1 : 1) * p * q * 1000;
+  const projLev = equity > 0 ? ((netVal + deltaExp) / equity) : 0;
+  const levStr = `${projLev >= 0 ? '+' : ''}${projLev.toFixed(2)}x`;
+  document.getElementById('estCostTxt').innerHTML =
+    `需圈存 <b>${fmtN(need)}</b> 元（可用 ${fmtN(getFreeCash())}）｜預估槓桿 <b style="color:${Math.abs(projLev)>1.5?UP:GOLD}">${levStr}</b>`;
 }
 
-function placeOrder(dir) {
+// ---------- 需求 2：目標槓桿自動試算與確認機制 ----------
+function openRebalModal(presetLev = null) {
   if (!G.active || G.finished) return;
-  const bar = alignedStk[G.curIdx], p = bar.close;
-  const qty = Math.max(1, parseInt(document.getElementById('inQty').value, 10) || 1);
-  const useMode = dir === 'short' ? 'short' : (G.mode === 'margin' ? 'margin' : 'cash');
-  if (G.pos && G.pos.dir !== dir) closePosition('反手全平');
-
-  const amt = p * qty * 1000, fee = amt * G.feeRate;
-  let cashNeed = 0, loan = 0, ownCap = 0, entryTax = 0, bFee = 0;
-  if (dir === 'long') {
-    if (useMode === 'margin') { loan = amt * G.marginRatio; ownCap = amt - loan; cashNeed = ownCap + fee; }
-    else { ownCap = amt; cashNeed = amt + fee; }
-  } else {
-    entryTax = amt * G.taxRate; bFee = amt * G.shortFeeRate; ownCap = amt * G.shortMarginRatio; cashNeed = ownCap + fee + entryTax + bFee;
-  }
-  if (cashNeed > G.cash + 1) return alert(`可用資金不足！需要 ${fmtN(cashNeed)} 元，目前僅餘 ${fmtN(G.cash)} 元。`);
-
-  G.cash -= cashNeed; G.totalFeeTax += (fee + entryTax); G.totalCreditCost += bFee;
-  const isAdd = !!G.pos;
-  if (!G.pos) {
-    G.pos = { dir, mode: useMode, qty, avgPrice: p, ownCap, loan, entryIdx: G.curIdx, entryDate: bar.time, entryFeeTax: fee + entryTax, entryCredit: bFee, highSince: p, lowSince: p };
-  } else {
-    const newQty = G.pos.qty + qty;
-    G.pos.avgPrice = (G.pos.avgPrice * G.pos.qty + p * qty) / newQty; G.pos.qty = newQty;
-    G.pos.ownCap += ownCap; G.pos.loan += loan; G.pos.entryFeeTax += (fee + entryTax); G.pos.entryCredit += bFee;
-    if (G.pos.loan > 0) G.pos.mode = 'margin';
-  }
-  const modeLbl = G.pos.mode === 'margin' ? '融資多' : (G.pos.mode === 'short' ? '融券空' : '現股多');
-  const actLbl = isAdd ? '加碼' : '建倉';
-  G.markers.push({ time: bar.time, position: dir === 'long' ? 'belowBar' : 'aboveBar', color: dir === 'long' ? UP : '#38bdf8', shape: dir === 'long' ? 'arrowUp' : 'arrowDown', text: `${dir==='long'?'🔥':'❄️'}${qty}張` });
-  logEvent(`${dir==='long'?'🔥':'❄️'} <b>${modeLbl}${actLbl} ${qty} 張</b> @ ${fmtP(p)}（自備 ${fmtN(ownCap)} 元）`);
-  renderBothCharts(0, false); refreshHUD();
+  const { netLev } = computePortfolioTotals();
+  const target = (presetLev !== null && Number.isFinite(presetLev)) ? presetLev : Number(netLev.toFixed(1));
+  document.getElementById('rbTargetLev').value = target.toFixed(1);
+  document.getElementById('rbOrdType').value = 'mkt_open';
+  const p = getCurPrice();
+  document.getElementById('rbOrdPx').value = p ? p.toFixed(2) : '';
+  document.getElementById('rbOrdPx').disabled = true;
+  document.getElementById('lblRbPx').textContent = '試算價（當日收盤）';
+  document.getElementById('rebalModal').style.display = 'block';
+  computeRebalancePreview();
 }
 
-function closePosition(reason, forcedPrice = null, closeQty = null) {
-  if (!G.pos) return;
-  const bar = alignedStk[G.curIdx], xp = forcedPrice !== null ? forcedPrice : bar.close;
-  const pos = G.pos, q = (closeQty !== null && closeQty > 0 && closeQty < pos.qty) ? closeQty : pos.qty;
-  const ratio = q / pos.qty, isPartial = q < pos.qty;
+function hideRebalModal() {
+  document.getElementById('rebalModal').style.display = 'none';
+  currentRebalPlan = null;
+}
 
-  const shares = q * 1000, exitAmt = xp * shares, entryAmt = pos.avgPrice * shares;
+function setRbTarget(val) {
+  document.getElementById('rbTargetLev').value = val.toFixed(1);
+  computeRebalancePreview();
+}
+
+function onRbOrdTypeChange() {
+  const ot = document.getElementById('rbOrdType').value;
+  const pxEl = document.getElementById('rbOrdPx');
+  const p = getCurPrice();
+  if (ot === 'mkt_open') {
+    pxEl.disabled = true;
+    pxEl.value = p ? p.toFixed(2) : '';
+    document.getElementById('lblRbPx').textContent = '試算價（當日收盤）';
+  } else {
+    pxEl.disabled = false;
+    if (p) pxEl.value = p.toFixed(2);
+    document.getElementById('lblRbPx').textContent = '指定限價';
+  }
+  computeRebalancePreview();
+}
+
+function buildTargetLeveragePlan(targetLev, evalPrice, orderType) {
+  const bar = getCurBar();
+  const { equity, netLev } = computePortfolioTotals();
+  const c0 = G.book.cash ? G.book.cash.qty : 0;
+  const m0 = G.book.margin ? G.book.margin.qty : 0;
+  const s0 = G.book.short ? G.book.short.qty : 0;
+  const mLoan0 = G.book.margin ? G.book.margin.loan : 0;
+  const mInt0 = G.book.margin ? getMarginTotalInt(G.book.margin, bar.time) : 0;
+
+  const uCash = unitCashRequired(evalPrice, 'cash');
+  const uMargin = unitCashRequired(evalPrice, 'margin');
+  const uShort = unitCashRequired(evalPrice, 'short');
+  const sCashProceeds = evalPrice * 1000 * (1 - G.feeRate - G.taxRate);
+
+  const actions = []; // { action:'open'|'close', bucket, qty, note }
+  const warnings = [];
+  let projCash = G.cash; // 若勾選清除既有掛單，全部現金皆可用
+  let c1 = c0, m1 = m0, s1 = s0, mLoan1 = mLoan0;
+
+  const targetLots = Math.round((targetLev * equity) / (evalPrice * 1000));
+
+  if (targetLots === 0) {
+    if (m0 > 0) {
+      const proceeds = evalPrice * m0 * 1000 - mLoan0 - mInt0 - calcFee(evalPrice * m0 * 1000) - evalPrice * m0 * 1000 * G.taxRate;
+      projCash += proceeds; m1 = 0; mLoan1 = 0;
+      actions.push({ action: 'close', bucket: 'margin', qty: m0, note: '全數賣出融資多單，清償借款與利息' });
+    }
+    if (c0 > 0) {
+      const proceeds = evalPrice * c0 * 1000 - calcFee(evalPrice * c0 * 1000) - evalPrice * c0 * 1000 * G.taxRate;
+      projCash += proceeds; c1 = 0;
+      actions.push({ action: 'close', bucket: 'cash', qty: c0, note: '全數賣出現股多單，收回現金' });
+    }
+    if (s0 > 0) {
+      const sp = G.book.short;
+      const proceeds = sp.ownCap + (sp.avgPrice - evalPrice) * s0 * 1000 - calcFee(evalPrice * s0 * 1000);
+      projCash += proceeds; s1 = 0;
+      actions.push({ action: 'close', bucket: 'short', qty: s0, note: '全數回補融券空單，退回保證金' });
+    }
+  } else if (targetLots > 0) {
+    // 1. 若有融券先全補
+    if (s0 > 0) {
+      const sp = G.book.short;
+      const proceeds = sp.ownCap + (sp.avgPrice - evalPrice) * s0 * 1000 - calcFee(evalPrice * s0 * 1000);
+      projCash += proceeds; s1 = 0;
+      actions.push({ action: 'close', bucket: 'short', qty: s0, note: '先回補原有融券空單，轉為多頭方向並釋放保證金' });
+    }
+    const curLong = c0 + m0;
+    const diff = targetLots - curLong;
+
+    if (diff < 0) {
+      // 減碼降槓桿：優先賣出融資（降息＋拉高維持率）
+      let needSell = -diff;
+      if (m1 > 0) {
+        const sellM = Math.min(m1, needSell);
+        const ratio = sellM / m0;
+        const proceeds = evalPrice * sellM * 1000 - mLoan0 * ratio - mInt0 * ratio - calcFee(evalPrice * sellM * 1000) - evalPrice * sellM * 1000 * G.taxRate;
+        projCash += proceeds; m1 -= sellM; mLoan1 -= mLoan0 * ratio; needSell -= sellM;
+        actions.push({ action: 'close', bucket: 'margin', qty: sellM, note: '優先減碼融資多單，停止 6.5% 借款利息並拉高整戶維持率' });
+      }
+      if (needSell > 0 && c1 > 0) {
+        const sellC = Math.min(c1, needSell);
+        const proceeds = evalPrice * sellC * 1000 - calcFee(evalPrice * sellC * 1000) - evalPrice * sellC * 1000 * G.taxRate;
+        projCash += proceeds; c1 -= sellC; needSell -= sellC;
+        actions.push({ action: 'close', bucket: 'cash', qty: sellC, note: '減碼現股多單，進一步降低曝險至目標槓桿' });
+      }
+    } else if (diff > 0) {
+      // 加碼升槓桿
+      const avail = Math.max(0, projCash);
+      if (diff * uMargin <= avail) {
+        // 現有現金足夠：最大化使用現股（省利息），不足部分才用融資
+        let qCash = Math.min(diff, Math.max(0, Math.floor((avail - diff * uMargin) / Math.max(1, uCash - uMargin))));
+        let qMargin = diff - qCash;
+        while (qCash > 0 && (qCash * uCash + qMargin * uMargin > avail)) { qCash--; qMargin++; }
+        if (qCash > 0) {
+          projCash -= qCash * uCash; c1 += qCash;
+          actions.push({ action: 'open', bucket: 'cash', qty: qCash, note: '優先以帳上現金買進現股（零借款利息）' });
+        }
+        if (qMargin > 0) {
+          projCash -= qMargin * uMargin; m1 += qMargin; mLoan1 += evalPrice * qMargin * 1000 * G.marginRatio;
+          actions.push({ action: 'open', bucket: 'margin', qty: qMargin, note: '不足部分以融資（自備4成）補足至目標槓桿' });
+        }
+      } else {
+        // 現有現金不足以直接融資加碼：若有現股可先賣部分現股轉融資
+        let sellC = 0;
+        if (c1 > 0 && sCashProceeds > uMargin) {
+          sellC = Math.ceil((diff * uMargin - avail) / (sCashProceeds - uMargin));
+          if (sellC > c1) sellC = c1;
+        }
+        if (sellC > 0) {
+          const freed = sellC * sCashProceeds;
+          projCash += freed; c1 -= sellC;
+          actions.push({ action: 'close', bucket: 'cash', qty: sellC, note: `先賣出 ${sellC} 張現股釋放約 ${fmtN(freed)} 元現金作為融資自備款` });
+        }
+        const needMargin = diff + sellC;
+        const maxMargin = Math.max(0, Math.floor(Math.max(0, projCash) / uMargin));
+        const actualMargin = Math.min(needMargin, maxMargin);
+        if (actualMargin < needMargin) {
+          warnings.push(`受限於台股融資 6 成上限（滿倉融資最高約 2.49x），可買張數由 ${needMargin} 張自動調整為 ${actualMargin} 張。`);
+        }
+        if (actualMargin > 0) {
+          projCash -= actualMargin * uMargin; m1 += actualMargin; mLoan1 += evalPrice * actualMargin * 1000 * G.marginRatio;
+          actions.push({ action: 'open', bucket: 'margin', qty: actualMargin, note: '以融資買進拉高曝險至目標槓桿' });
+        }
+      }
+    }
+  } else {
+    // 目標放空 (targetLots < 0)
+    if (m0 > 0) {
+      const proceeds = evalPrice * m0 * 1000 - mLoan0 - mInt0 - calcFee(evalPrice * m0 * 1000) - evalPrice * m0 * 1000 * G.taxRate;
+      projCash += proceeds; m1 = 0; mLoan1 = 0;
+      actions.push({ action: 'close', bucket: 'margin', qty: m0, note: '先出清融資多單並釋放資金' });
+    }
+    if (c0 > 0) {
+      const proceeds = evalPrice * c0 * 1000 - calcFee(evalPrice * c0 * 1000) - evalPrice * c0 * 1000 * G.taxRate;
+      projCash += proceeds; c1 = 0;
+      actions.push({ action: 'close', bucket: 'cash', qty: c0, note: '先出清現股多單並釋放資金' });
+    }
+    const targetShort = Math.abs(targetLots);
+    const diffS = targetShort - s0;
+    if (diffS < 0) {
+      const closeS = Math.min(s0, -diffS);
+      const sp = G.book.short;
+      projCash += (sp.ownCap * (closeS / s0) + (sp.avgPrice - evalPrice) * closeS * 1000 - calcFee(evalPrice * closeS * 1000));
+      s1 -= closeS;
+      actions.push({ action: 'close', bucket: 'short', qty: closeS, note: '回補部分融券空單，降低空方槓桿' });
+    } else if (diffS > 0) {
+      const maxS = Math.max(0, Math.floor(Math.max(0, projCash) / uShort));
+      const actualS = Math.min(diffS, maxS);
+      if (actualS < diffS) {
+        warnings.push(`受限於台股融券 9 成保證金規定（最高約 -1.10x），可空張數由 ${diffS} 張自動調整為 ${actualS} 張。`);
+      }
+      if (actualS > 0) {
+        projCash -= actualS * uShort; s1 += actualS;
+        actions.push({ action: 'open', bucket: 'short', qty: actualS, note: '融券放空建立空頭曝險（需9成保證金）' });
+      }
+    }
+  }
+
+  const finalNetVal = (c1 + m1 - s1) * evalPrice * 1000;
+  const projLev = equity > 0 ? (finalNetVal / equity) : 0;
+  let projMr = null;
+  if (m1 > 0 && mLoan1 > 0) {
+    projMr = (evalPrice * m1 * 1000 / mLoan1) * 100;
+  } else if (s1 > 0) {
+    projMr = (1 + G.shortMarginRatio) * 100;
+  }
+
+  return {
+    curLev: netLev, targetLev, projLev, evalPrice, orderType,
+    c1, m1, s1, projCash: Math.max(0, projCash), projMr,
+    actions, warnings
+  };
+}
+
+function computeRebalancePreview() {
+  const rawLev = parseFloat(document.getElementById('rbTargetLev').value);
+  const ot = document.getElementById('rbOrdType').value;
+  const pxVal = parseFloat(document.getElementById('rbOrdPx').value);
+  const evalPx = (ot === 'limit' && Number.isFinite(pxVal) && pxVal > 0) ? pxVal : getCurPrice();
+  if (!Number.isFinite(rawLev) || !evalPx) return;
+
+  const plan = buildTargetLeveragePlan(rawLev, evalPx, ot);
+  currentRebalPlan = plan;
+
+  const mrTxt = plan.projMr !== null ? `${plan.projMr.toFixed(1)}%` : '無信用風險';
+  const posTxt = [plan.c1 ? `現${plan.c1}` : '', plan.m1 ? `融${plan.m1}` : '', plan.s1 ? `券${plan.s1}` : ''].filter(Boolean).join(' / ') || '空手';
+  document.getElementById('rbStats').innerHTML = `
+    <div>槓桿變化：<b>${plan.curLev>=0?'+':''}${plan.curLev.toFixed(2)}x</b> → <b style="color:${Math.abs(plan.projLev)>1.5?UP:GOLD}">${plan.projLev>=0?'+':''}${plan.projLev.toFixed(2)}x</b></div>
+    <div>調倉後持倉：<b>${posTxt}${posTxt==='空手'?'':' 張'}</b></div>
+    <div>預估剩餘現金：<b>${fmtN(plan.projCash)} 元</b></div>
+    <div>預估整戶維持率：<b style="color:${plan.projMr && plan.projMr<145?UP:'#86efac'}">${mrTxt}</b></div>`;
+
+  const warnBox = document.getElementById('rbWarnBox');
+  if (plan.warnings.length) {
+    warnBox.style.display = 'block';
+    warnBox.innerHTML = plan.warnings.map(w => `⚠️ ${w}`).join('<br>');
+  } else {
+    warnBox.style.display = 'none';
+  }
+
+  const stepsEl = document.getElementById('rbSteps');
+  const btnOk = document.getElementById('btnConfirmRebal');
+  if (!plan.actions.length) {
+    stepsEl.innerHTML = '<div style="color:#86efac;text-align:center;padding:10px;background:#100c17;border-radius:8px;">✅ 目前部位已最接近目標槓桿，無需新增或減碼任何委託。</div>';
+    btnOk.disabled = true;
+  } else {
+    const otLbl = ot === 'mkt_open' ? '次日開盤市價' : `限價 ${fmtP(evalPx)} (ROD)`;
+    stepsEl.innerHTML = plan.actions.map((a, idx) => {
+      const bm = BUCKET_META[a.bucket];
+      const verb = a.action === 'close' ? (bm.dir === 'long' ? '賣出平倉' : '買進回補') : (bm.dir === 'long' ? '買進建倉' : '放空建倉');
+      const col = a.action === 'close' ? '#c084fc' : (bm.dir === 'long' ? UP : '#38bdf8');
+      return `<div class="rb-step" style="border-left-color:${col};">
+        <div><b>${idx + 1}. ${bm.icon} ${verb}【${bm.name} ${a.qty} 張】</b>｜${otLbl}</div>
+        <div style="color:var(--muted);font-size:.73rem;margin-top:2px;">→ ${a.note}</div>
+      </div>`;
+    }).join('');
+    btnOk.disabled = false;
+  }
+}
+
+function confirmRebalance() {
+  if (!currentRebalPlan || !currentRebalPlan.actions.length) return;
+  const plan = currentRebalPlan;
+  if (document.getElementById('rbClearPending').checked && G.pendingOrders.length) {
+    G.pendingOrders = [];
+  }
+
+  // 先計算搭配的平倉預期回款，讓連動換倉不會誤判現金不足
+  let estCloseProceeds = 0;
+  for (const a of plan.actions) {
+    if (a.action === 'close') {
+      if (a.bucket === 'cash') estCloseProceeds += plan.evalPrice * a.qty * 1000 * 0.995;
+      else if (a.bucket === 'margin' && G.book.margin) {
+        const r = a.qty / G.book.margin.qty;
+        estCloseProceeds += Math.max(0, plan.evalPrice * a.qty * 1000 - G.book.margin.loan * r);
+      } else if (a.bucket === 'short' && G.book.short) {
+        const r = a.qty / G.book.short.qty;
+        estCloseProceeds += Math.max(0, G.book.short.ownCap * r + (G.book.short.avgPrice - plan.evalPrice) * a.qty * 1000);
+      }
+    }
+  }
+
+  const summaryParts = [];
+  for (const a of plan.actions) {
+    let resv = 0;
+    if (a.action === 'open') {
+      const rawNeed = unitCashRequired(plan.evalPrice, a.bucket) * a.qty;
+      const useFromClose = Math.min(rawNeed, estCloseProceeds);
+      estCloseProceeds -= useFromClose;
+      resv = Math.min(getFreeCash(), Math.max(0, rawNeed - useFromClose));
+    }
+    G.pendingOrders.push({
+      id: ordIdSeq++, action: a.action, bucket: a.bucket,
+      orderType: plan.orderType, price: plan.orderType === 'limit' ? plan.evalPrice : null,
+      tif: 'ROD', qty: a.qty, reserved: resv
+    });
+    const bm = BUCKET_META[a.bucket];
+    summaryParts.push(`${a.action === 'close' ? '平' : '買/空'}${bm.name}${a.qty}張`);
+  }
+
+  logEvent(`⚖️ <b>確認目標槓桿調倉（目標 ${plan.projLev>=0?'+':''}${plan.projLev.toFixed(2)}x）</b>：已掛出 ${summaryParts.join(' ＋ ')}，請按「▶ 下一天」撮合。`);
+  hideRebalModal();
+  renderBothCharts(0, false);
+  refreshHUD();
+}
+
+// ---------- 送出一般盤後委託單 ----------
+function submitEntryOrder(dir) {
+  if (!G.active || G.finished) return;
+  const bucket = dir === 'short' ? 'short' : (G.mode === 'margin' ? 'margin' : 'cash');
+  if (dir === 'short' && G.mode !== 'short') setTradeMode('short');
+  if (dir === 'long' && G.mode === 'short') setTradeMode('cash');
+
+  const ot = document.getElementById('inOrdType').value;
+  const tif = ot === 'mkt_open' ? 'ROD' : document.getElementById('inOrdTif').value;
+  const qty = Math.max(1, parseInt(document.getElementById('inQty').value, 10) || 1);
+  const refPx = getOrderEvalPrice();
+  if (!refPx || refPx <= 0) return alert('請輸入有效的委託價格。');
+
+  const estNeed = unitCashRequired(refPx, bucket) * qty;
+  const free = getFreeCash();
+  if (estNeed > free + 1) {
+    return alert(`可用資金不足！此筆委託需圈存 ${fmtN(estNeed)} 元，目前可用 ${fmtN(free)} 元（已圈存 ${fmtN(getReservedCash())} 元）。`);
+  }
+
+  G.pendingOrders.push({
+    id: ordIdSeq++, action: 'open', bucket, orderType: ot,
+    price: ot === 'mkt_open' ? null : refPx, tif, qty, reserved: estNeed
+  });
+
+  const bm = BUCKET_META[bucket];
+  const otLbl = ot === 'mkt_open' ? '次日開盤市價' : (ot === 'limit' ? `限價 ${fmtP(refPx)} (${tif})` : `突破觸價 ${fmtP(refPx)} (${tif})`);
+  logEvent(`📥 掛出委託：<b>${bm.name} ${qty} 張</b>｜${otLbl}（圈存 ${fmtN(estNeed)} 元）`);
+  renderBothCharts(0, false);
+  refreshHUD();
+}
+
+function cancelPendingOrder(id) {
+  const idx = G.pendingOrders.findIndex(o => o.id === id);
+  if (idx === -1) return;
+  const o = G.pendingOrders[idx];
+  G.pendingOrders.splice(idx, 1);
+  const bm = BUCKET_META[o.bucket];
+  const act = o.action === 'open' ? '進場' : '平倉';
+  logEvent(`🗑️ 撤銷${act}委託：<b>${bm.name} ${o.qty} 張</b>`);
+  renderBothCharts(0, false);
+  refreshHUD();
+}
+
+// ---------- 核心執行引擎：開倉 / 分帳平倉 / 現金償還融資 ----------
+function executeFillOpen(bucket, qty, execPx, bar, labelTag) {
+  const amt = execPx * qty * 1000;
+  const fee = calcFee(amt);
+  let loan = 0, ownCap = 0, entryTax = 0, bFee = 0, cashNeed = 0;
+
+  if (bucket === 'cash') {
+    ownCap = amt; cashNeed = amt + fee;
+  } else if (bucket === 'margin') {
+    loan = amt * G.marginRatio; ownCap = amt - loan; cashNeed = ownCap + fee;
+  } else {
+    entryTax = amt * G.taxRate; bFee = amt * G.shortFeeRate; ownCap = amt * G.shortMarginRatio;
+    cashNeed = ownCap + fee + entryTax + bFee;
+  }
+
+  const avail = G.cash - getReservedCash();
+  if (cashNeed > avail + 1) {
+    const unit = unitCashRequired(execPx, bucket);
+    const maxQ = Math.floor(avail / unit);
+    if (maxQ <= 0) {
+      logEvent(`❌ <b>${BUCKET_META[bucket].name}委託失敗</b>：次日成交價 ${fmtP(execPx)} 超出可用資金，委託取消。`);
+      return false;
+    }
+    logEvent(`⚠️ 次日價位跳動（${fmtP(execPx)}），資金上限自動調整成交張數：${qty}張 → <b>${maxQ}張</b>`);
+    return executeFillOpen(bucket, maxQ, execPx, bar, labelTag);
+  }
+
+  G.cash -= cashNeed;
+  G.totalFeeTax += (fee + entryTax);
+  G.totalCreditCost += bFee;
+
+  const prev = G.book[bucket];
+  if (!prev) {
+    G.book[bucket] = {
+      qty, avgPrice: execPx, ownCap, loan, proceeds: bucket === 'short' ? amt : 0,
+      entryFeeTax: fee + entryTax, entryCredit: bFee,
+      accruedInt: 0, lastIntDate: bar.time,
+      entryIdx: G.curIdx, entryDate: bar.time,
+      highSince: Math.max(execPx, bar.high), lowSince: Math.min(execPx, bar.low)
+    };
+  } else {
+    if (bucket === 'margin') settleMarginAccrual(prev, bar.time);
+    const newQty = prev.qty + qty;
+    prev.avgPrice = (prev.avgPrice * prev.qty + execPx * qty) / newQty;
+    prev.qty = newQty;
+    prev.ownCap += ownCap;
+    prev.loan += loan;
+    if (bucket === 'short') prev.proceeds += amt;
+    prev.entryFeeTax += (fee + entryTax);
+    prev.entryCredit += bFee;
+    prev.highSince = Math.max(prev.highSince, bar.high);
+    prev.lowSince = Math.min(prev.lowSince, bar.low);
+  }
+
+  const bm = BUCKET_META[bucket];
+  G.markers.push({
+    time: bar.time, position: bm.dir === 'long' ? 'belowBar' : 'aboveBar',
+    color: bucket === 'short' ? '#38bdf8' : (bucket === 'margin' ? '#fb923c' : UP),
+    shape: bm.dir === 'long' ? 'arrowUp' : 'arrowDown',
+    text: `${bm.icon}${qty}張`
+  });
+  recordNavOp(`${bm.icon}${bm.name} +${qty}張 @${fmtP(execPx)}`, bm.dir === 'long' ? 'buy' : 'short');
+  logEvent(`${bm.icon} <b>${bm.name}成交 ${qty} 張</b> @ ${fmtP(execPx)}（${labelTag}｜自備 ${fmtN(ownCap)} 元）`);
+  return true;
+}
+
+function executeFillClose(bucket, closeQty, execPx, bar, reason) {
+  const pos = G.book[bucket];
+  if (!pos || pos.qty <= 0) return false;
+  if (bucket === 'margin') settleMarginAccrual(pos, bar.time);
+
+  const q = Math.max(1, Math.min(pos.qty, closeQty || pos.qty));
+  const ratio = q / pos.qty, isPartial = q < pos.qty;
+  const shares = q * 1000, exitAmt = execPx * shares, entryAmt = pos.avgPrice * shares;
   const ownCapPart = pos.ownCap * ratio, loanPart = pos.loan * ratio;
   const entryFeeTaxPart = pos.entryFeeTax * ratio, entryCreditPart = pos.entryCredit * ratio;
-  const xFee = exitAmt * G.feeRate, cdays = calDaysBetween(pos.entryDate, bar.time);
-  let xTax = 0, creditInt = 0, gross = 0;
+  const intPart = bucket === 'margin' ? (pos.accruedInt * ratio) : 0;
+  const xFee = calcFee(exitAmt);
+  let xTax = 0, gross = 0;
 
-  if (pos.dir === 'long') {
-    xTax = exitAmt * G.taxRate; creditInt = loanPart > 0 ? (loanPart * G.marginRate * (cdays / 365.0)) : 0;
-    gross = exitAmt - entryAmt; G.cash += (exitAmt - loanPart - xFee - xTax - creditInt);
+  if (bucket !== 'short') {
+    xTax = exitAmt * G.taxRate;
+    gross = exitAmt - entryAmt;
+    G.cash += (exitAmt - loanPart - xFee - xTax - intPart);
   } else {
-    gross = entryAmt - exitAmt; G.cash += (ownCapPart + gross - xFee);
+    gross = entryAmt - exitAmt;
+    G.cash += (ownCapPart + gross - xFee);
   }
-  G.totalFeeTax += (xFee + xTax); G.totalCreditCost += creditInt;
-  const totalCost = entryFeeTaxPart + entryCreditPart + xFee + xTax + creditInt, netPnl = gross - totalCost;
+
+  G.totalFeeTax += (xFee + xTax);
+  G.totalCreditCost += intPart;
+  const totalCost = entryFeeTaxPart + entryCreditPart + xFee + xTax + intPart;
+  const netPnl = gross - totalCost;
   const retPct = ownCapPart > 0 ? (netPnl / ownCapPart * 100) : 0;
-  const modeLbl = pos.mode === 'margin' ? '融資多' : (pos.mode === 'short' ? '融券空' : '現股多');
+  const holdDays = Math.max(1, G.curIdx - pos.entryIdx);
+  const bm = BUCKET_META[bucket];
 
   G.trades.push({
-    no: G.trades.length + 1, mode: modeLbl, dir: pos.dir,
+    no: G.trades.length + 1, mode: bm.name, dir: bm.dir, holdDays,
     entryDay: `D+${pos.entryIdx - G.startIdx}`, entryDate: pos.entryDate, entryPrice: pos.avgPrice,
-    exitDay: `D+${G.curIdx - G.startIdx}`, exitDate: bar.time, exitPrice: xp,
+    exitDay: `D+${G.curIdx - G.startIdx}`, exitDate: bar.time, exitPrice: execPx,
     qty: q, cost: totalCost, retPct, netPnl, reason
   });
   G.markers.push({
-    time: bar.time, position: pos.dir === 'long' ? 'aboveBar' : 'belowBar',
+    time: bar.time, position: bm.dir === 'long' ? 'aboveBar' : 'belowBar',
     color: isPartial ? '#f59e0b' : (netPnl >= 0 ? GOLD : '#a78bfa'), shape: 'circle',
-    text: `${isPartial ? '減' + q + '張' : '平'}(${retPct>=0?'+':''}${retPct.toFixed(1)}%)`
+    text: `${isPartial ? '減' + q : '平'}(${retPct>=0?'+':''}${retPct.toFixed(1)}%)`
   });
-  logEvent(`${isPartial?'✂️':'⚡'} <b>${reason}</b>（${modeLbl} ${q}張）@ ${fmtP(xp)} → 淨損益 <b class="${netPnl>=0?'up-txt':'dn-txt'}">${fmtN(netPnl)} 元 (${retPct>=0?'+':''}${retPct.toFixed(2)}%)</b>`);
+  recordNavOp(`${isPartial?'✂️':'⚡'}${bm.name}平${q}張 @${fmtP(execPx)} (${retPct>=0?'+':''}${retPct.toFixed(1)}%)`, 'close');
+  logEvent(`${isPartial?'✂️':'⚡'} <b>${reason}</b>（${bm.name} ${q}張）@ ${fmtP(execPx)} → 淨損益 <b class="${netPnl>=0?'up-txt':'dn-txt'}">${fmtN(netPnl)} 元 (${retPct>=0?'+':''}${retPct.toFixed(2)}%)</b>`);
 
   if (isPartial) {
     pos.qty -= q; pos.ownCap -= ownCapPart; pos.loan -= loanPart;
+    if (bucket === 'short') pos.proceeds -= entryAmt;
     pos.entryFeeTax -= entryFeeTaxPart; pos.entryCredit -= entryCreditPart;
-    G.condOrders.forEach(co => { if (co.qty > pos.qty) co.qty = pos.qty; });
+    if (bucket === 'margin') pos.accruedInt -= intPart;
+    G.condOrders.forEach(co => { if (co.bucket === bucket && co.qty > pos.qty) co.qty = pos.qty; });
+    G.pendingOrders.forEach(po => { if (po.action === 'close' && po.bucket === bucket && po.qty > pos.qty) po.qty = pos.qty; });
   } else {
-    G.pos = null; G.condOrders = []; hideCloseModal();
+    G.book[bucket] = null;
+    G.condOrders = G.condOrders.filter(co => co.bucket !== bucket);
+    G.pendingOrders = G.pendingOrders.filter(po => !(po.action === 'close' && po.bucket === bucket));
   }
-  renderBothCharts(0, false); refreshHUD(); renderTradeLog();
+  if (!hasAnyPos()) hideCloseModal();
+  return true;
 }
 
-// ---------- 專業可移動平倉 / 條件單視窗邏輯 ----------
-function openCloseModal() {
-  if (!G.pos || !G.active || G.finished) return;
-  document.getElementById('closeModal').style.display = 'block';
-  document.getElementById('fwMktQty').value = G.pos.qty;
-  document.getElementById('fwCondQty').value = G.pos.qty;
+// ---------- 分帳平倉、條件單、現金償還融資視窗 ----------
+function pickDefaultBucket() {
+  if (G.book[fwSelectedBucket]) return fwSelectedBucket;
+  for (const k of ['margin', 'cash', 'short']) if (G.book[k]) { fwSelectedBucket = k; return k; }
+  return 'cash';
+}
+function selectFwBucket(b) {
+  if (!G.book[b]) return;
+  fwSelectedBucket = b;
+  const pos = G.book[b];
+  document.getElementById('fwMktQty').value = pos.qty;
+  document.getElementById('fwCondQty').value = pos.qty;
+  onCloseOrdTypeChange();
   onCondTypeChange();
+  refreshCloseModal();
+}
+function openCloseModal() {
+  if (!hasAnyPos() || !G.active || G.finished) return;
+  pickDefaultBucket();
+  document.getElementById('closeModal').style.display = 'block';
+  const pos = G.book[fwSelectedBucket];
+  document.getElementById('fwMktQty').value = pos ? pos.qty : 1;
+  document.getElementById('fwCondQty').value = pos ? pos.qty : 1;
+  document.getElementById('fwCloseOrdType').value = 'mkt_open';
+  onCloseOrdTypeChange();
+  onCondTypeChange();
+  if (G.book.margin) document.getElementById('fwPayQty').value = G.book.margin.qty;
+  switchFwTab('mkt');
   refreshCloseModal();
 }
 function hideCloseModal() { document.getElementById('closeModal').style.display = 'none'; }
 function switchFwTab(t) {
   document.getElementById('tabMkt').classList.toggle('active', t === 'mkt');
   document.getElementById('tabCond').classList.toggle('active', t === 'cond');
+  document.getElementById('tabPay').classList.toggle('active', t === 'pay');
   document.getElementById('fwMktPane').style.display = t === 'mkt' ? 'block' : 'none';
   document.getElementById('fwCondPane').style.display = t === 'cond' ? 'block' : 'none';
+  document.getElementById('fwPayPane').style.display = t === 'pay' ? 'block' : 'none';
+  if (t === 'pay') updatePayPreview();
+}
+function onCloseOrdTypeChange() {
+  const ot = document.getElementById('fwCloseOrdType').value;
+  const pxEl = document.getElementById('fwClosePx'), tifEl = document.getElementById('fwCloseTif');
+  const p = getCurPrice();
+  if (ot === 'mkt_open') {
+    pxEl.disabled = true; tifEl.disabled = true; tifEl.value = 'ROD';
+    pxEl.value = p ? p.toFixed(2) : '';
+    document.getElementById('lblFwClosePx').textContent = '次日開盤成交';
+  } else {
+    pxEl.disabled = false; tifEl.disabled = false;
+    if (p) pxEl.value = p.toFixed(2);
+    document.getElementById('lblFwClosePx').textContent = '平倉限價';
+  }
+  updateClosePreview();
 }
 function setFwQty(inpId, ratio) {
-  if (!G.pos) return;
-  document.getElementById(inpId).value = Math.max(1, Math.min(G.pos.qty, Math.round(G.pos.qty * ratio)));
-  if (inpId === 'fwMktQty') updateMktPreview();
+  const pos = G.book[fwSelectedBucket]; if (!pos) return;
+  document.getElementById(inpId).value = Math.max(1, Math.min(pos.qty, Math.round(pos.qty * ratio)));
+  if (inpId === 'fwMktQty') updateClosePreview();
 }
+function updateClosePreview() {
+  const pos = G.book[fwSelectedBucket]; if (!pos) return;
+  const q = Math.max(1, Math.min(pos.qty, parseInt(document.getElementById('fwMktQty').value, 10) || 1));
+  const ot = document.getElementById('fwCloseOrdType').value;
+  const px = ot === 'limit' ? (parseFloat(document.getElementById('fwClosePx').value) || getCurPrice()) : getCurPrice();
+  const bm = BUCKET_META[fwSelectedBucket];
+  const gross = (bm.dir === 'long' ? (px - pos.avgPrice) : (pos.avgPrice - px)) * q * 1000;
+  const pxTxt = ot === 'limit' ? `限價 <b>${fmtP(px)}</b>` : `次日開盤市價（參考價 ${fmtP(px)}）`;
+  document.getElementById('fwMktPrev').innerHTML =
+    `委託平倉 <b>${bm.name} ${q} 張</b>（剩餘 ${pos.qty - q} 張）｜${pxTxt}，預估毛損益 <b class="${gross>=0?'up-txt':'dn-txt'}">${fmtN(gross)} 元</b>`;
+}
+function submitCloseOrder() {
+  const pos = G.book[fwSelectedBucket]; if (!pos) return;
+  const alreadyQ = G.pendingOrders.filter(o => o.action === 'close' && o.bucket === fwSelectedBucket).reduce((s, o) => s + o.qty, 0);
+  const availQty = pos.qty - alreadyQ;
+  if (availQty <= 0) return alert(`${BUCKET_META[fwSelectedBucket].name} 全部張數皆已掛出平倉委託，請先撤單再重掛。`);
+  const q = Math.max(1, Math.min(availQty, parseInt(document.getElementById('fwMktQty').value, 10) || 1));
+  const ot = document.getElementById('fwCloseOrdType').value;
+  const tif = ot === 'mkt_open' ? 'ROD' : document.getElementById('fwCloseTif').value;
+  const px = ot === 'limit' ? parseFloat(document.getElementById('fwClosePx').value) : null;
+  if (ot === 'limit' && (!Number.isFinite(px) || px <= 0)) return alert('請輸入有效的平倉限價。');
+
+  G.pendingOrders.push({ id: ordIdSeq++, action: 'close', bucket: fwSelectedBucket, orderType: ot, price: px, tif, qty: q, reserved: 0 });
+  const bm = BUCKET_META[fwSelectedBucket];
+  const otLbl = ot === 'mkt_open' ? '次日開盤市價' : `限價 ${fmtP(px)} (${tif})`;
+  logEvent(`📥 掛出平倉委託：<b>${bm.name} ${q} 張</b>｜${otLbl}`);
+  renderBothCharts(0, false); refreshHUD();
+}
+
 function onCondTypeChange() {
-  if (!G.pos) return;
-  const t = document.getElementById('fwCondType').value, p = getCurPrice(), valEl = document.getElementById('fwCondVal'), lbl = document.getElementById('fwCondValLbl');
+  const pos = G.book[fwSelectedBucket]; if (!pos) return;
+  const bm = BUCKET_META[fwSelectedBucket], t = document.getElementById('fwCondType').value, p = getCurPrice();
+  const valEl = document.getElementById('fwCondVal'), lbl = document.getElementById('fwCondValLbl');
   if (t === 'trail') { lbl.textContent = '回檔觸發 (%)'; valEl.step = '0.5'; valEl.value = '5'; }
-  else if (t === 'sl') { lbl.textContent = '停損觸發價'; valEl.step = '0.05'; valEl.value = (G.pos.dir === 'long' ? p * 0.95 : p * 1.05).toFixed(2); }
-  else { lbl.textContent = '停利觸發價'; valEl.step = '0.05'; valEl.value = (G.pos.dir === 'long' ? p * 1.10 : p * 0.90).toFixed(2); }
-}
-function updateMktPreview() {
-  if (!G.pos) return;
-  const q = Math.max(1, Math.min(G.pos.qty, parseInt(document.getElementById('fwMktQty').value, 10) || 1));
-  const p = getCurPrice(), gross = (G.pos.dir === 'long' ? (p - G.pos.avgPrice) : (G.pos.avgPrice - p)) * q * 1000;
-  document.getElementById('fwMktPrev').innerHTML = `以現價 <b>${fmtP(p)}</b> 平倉 <b>${q} 張</b>（剩餘 ${G.pos.qty - q} 張），預估毛損益 <b class="${gross>=0?'up-txt':'dn-txt'}">${fmtN(gross)} 元</b>`;
-}
-function execMktClose() {
-  if (!G.pos) return;
-  const q = Math.max(1, Math.min(G.pos.qty, parseInt(document.getElementById('fwMktQty').value, 10) || 1));
-  closePosition(q < G.pos.qty ? `市價減碼 ${q} 張` : '市價全平', null, q);
+  else if (t === 'sl') { lbl.textContent = '停損觸發價'; valEl.step = '0.05'; valEl.value = (bm.dir === 'long' ? p * 0.95 : p * 1.05).toFixed(2); }
+  else { lbl.textContent = '停利觸發價'; valEl.step = '0.05'; valEl.value = (bm.dir === 'long' ? p * 1.10 : p * 0.90).toFixed(2); }
 }
 function addCondOrder() {
-  if (!G.pos) return;
+  const pos = G.book[fwSelectedBucket]; if (!pos) return;
+  const bm = BUCKET_META[fwSelectedBucket];
   const type = document.getElementById('fwCondType').value, rawV = parseFloat(document.getElementById('fwCondVal').value);
-  const qty = Math.max(1, Math.min(G.pos.qty, parseInt(document.getElementById('fwCondQty').value, 10) || 1));
+  const qty = Math.max(1, Math.min(pos.qty, parseInt(document.getElementById('fwCondQty').value, 10) || 1));
   if (!Number.isFinite(rawV) || rawV <= 0) return alert('請輸入有效的觸發價或回檔 %');
-  const triggerPrice = type === 'trail' ? (G.pos.dir === 'long' ? G.pos.highSince * (1 - rawV / 100) : G.pos.lowSince * (1 + rawV / 100)) : rawV;
-  G.condOrders.push({ id: condIdSeq++, type, triggerPrice, trailPct: type === 'trail' ? rawV : 0, qty });
+  const triggerPrice = type === 'trail' ? (bm.dir === 'long' ? pos.highSince * (1 - rawV / 100) : pos.lowSince * (1 + rawV / 100)) : rawV;
+  G.condOrders.push({ id: ordIdSeq++, bucket: fwSelectedBucket, type, triggerPrice, trailPct: type === 'trail' ? rawV : 0, qty });
   const nm = type === 'tp' ? '觸價停利' : (type === 'trail' ? `移動停損(${rawV}%)` : '觸價停損');
-  logEvent(`📌 掛出條件單：<b>${nm} ${qty} 張</b> @ 觸發價 ${fmtP(triggerPrice)}`);
+  logEvent(`📌 掛出條件單：<b>${bm.name} ${nm} ${qty} 張</b> @ 觸發價 ${fmtP(triggerPrice)}`);
   renderBothCharts(0, false); refreshHUD();
 }
 function cancelCondOrder(id) {
@@ -3595,37 +4400,120 @@ function cancelCondOrder(id) {
   G.condOrders = G.condOrders.filter(x => x.id !== id);
   if (target) {
     const nm = target.type === 'tp' ? '觸價停利' : (target.type === 'trail' ? `移動停損(${target.trailPct}%)` : '觸價停損');
-    logEvent(`🗑️ 撤銷條件單：<b>${nm} ${target.qty} 張</b> @ ${fmtP(target.triggerPrice)}`);
+    logEvent(`🗑️ 撤銷條件單：<b>${BUCKET_META[target.bucket].name} ${nm} ${target.qty} 張</b> @ ${fmtP(target.triggerPrice)}`);
   }
   renderBothCharts(0, false); refreshHUD();
 }
+
+function setPayQty(ratio) {
+  const m = G.book.margin; if (!m) return;
+  const bar = getCurBar();
+  const unitPay = (m.loan + getMarginTotalInt(m, bar.time)) / m.qty;
+  const maxByCash = Math.floor(getFreeCash() / Math.max(1, unitPay));
+  const q = ratio >= 1 ? Math.min(m.qty, maxByCash) : Math.max(1, Math.min(m.qty, Math.round(m.qty * ratio)));
+  document.getElementById('fwPayQty').value = Math.max(1, q);
+  updatePayPreview();
+}
+function updatePayPreview() {
+  const m = G.book.margin, el = document.getElementById('fwPayPrev'), btn = document.getElementById('btnExecPay');
+  if (!m) { el.textContent = '目前無融資部位，無需償還。'; btn.disabled = true; return; }
+  const bar = getCurBar(), q = Math.max(1, Math.min(m.qty, parseInt(document.getElementById('fwPayQty').value, 10) || 1));
+  const ratio = q / m.qty, totInt = getMarginTotalInt(m, bar.time);
+  const need = m.loan * ratio + totInt * ratio, free = getFreeCash();
+  btn.disabled = need > free + 1;
+  el.innerHTML = `償還 <b>${q} 張</b> 融資（轉為現股）：需現金 <b>${fmtN(need)} 元</b>（含息 ${fmtN(totInt * ratio)} 元｜可用 ${fmtN(free)} 元）`;
+}
+function execMarginPaydown() {
+  const m = G.book.margin; if (!m) return;
+  const bar = getCurBar();
+  settleMarginAccrual(m, bar.time);
+  const q = Math.max(1, Math.min(m.qty, parseInt(document.getElementById('fwPayQty').value, 10) || 1));
+  const ratio = q / m.qty, loanPart = m.loan * ratio, intPart = m.accruedInt * ratio, ownPart = m.ownCap * ratio, feePart = m.entryFeeTax * ratio;
+  const payCash = loanPart + intPart;
+  if (payCash > getFreeCash() + 1) return alert(`可用資金不足！需 ${fmtN(payCash)} 元。`);
+
+  G.cash -= payCash; G.totalCreditCost += intPart;
+  if (!G.book.cash) {
+    G.book.cash = {
+      qty: q, avgPrice: m.avgPrice, ownCap: ownPart + loanPart, loan: 0, proceeds: 0,
+      entryFeeTax: feePart, entryCredit: 0, accruedInt: 0, lastIntDate: bar.time,
+      entryIdx: m.entryIdx, entryDate: m.entryDate, highSince: m.highSince, lowSince: m.lowSince
+    };
+  } else {
+    const c = G.book.cash, newQ = c.qty + q;
+    c.avgPrice = (c.avgPrice * c.qty + m.avgPrice * q) / newQ;
+    c.qty = newQ; c.ownCap += (ownPart + loanPart); c.entryFeeTax += feePart;
+  }
+
+  if (q < m.qty) {
+    m.qty -= q; m.ownCap -= ownPart; m.loan -= loanPart; m.accruedInt -= intPart; m.entryFeeTax -= feePart;
+    G.condOrders.forEach(co => { if (co.bucket === 'margin' && co.qty > m.qty) co.qty = m.qty; });
+  } else {
+    G.book.margin = null;
+    G.condOrders = G.condOrders.filter(co => co.bucket !== 'margin');
+    G.pendingOrders = G.pendingOrders.filter(po => !(po.action === 'close' && po.bucket === 'margin'));
+    fwSelectedBucket = 'cash';
+  }
+  recordNavOp(`💰還融資轉現股 ${q}張`, 'close');
+  logEvent(`💰 <b>融資現金償還 ${q} 張</b>（支出 ${fmtN(payCash)} 元）→ 已轉為現股持倉！`);
+  renderBothCharts(0, false); refreshHUD();
+}
+
 function refreshCloseModal() {
   const modal = document.getElementById('closeModal');
-  if (!G.pos || modal.style.display !== 'block') return;
-  const p = getCurPrice(), pos = G.pos, mkt = p * pos.qty * 1000, ent = pos.avgPrice * pos.qty * 1000;
-  const unPnl = pos.dir === 'long' ? (mkt - ent) : (ent - mkt), unPct = pos.ownCap > 0 ? (unPnl / pos.ownCap * 100) : 0;
+  if (!hasAnyPos() || modal.style.display !== 'block') return;
+  pickDefaultBucket();
+
+  const p = getCurPrice(), bar = getCurBar();
+  const { netLev, unPnl, totalOwnCap } = computePortfolioTotals();
+  const unPct = totalOwnCap > 0 ? (unPnl / totalOwnCap * 100) : 0;
   const realized = G.trades.reduce((a, t) => a + t.netPnl, 0);
-  const mLbl = pos.mode === 'margin' ? '🔥 融資多' : (pos.mode === 'short' ? '❄️ 融券空' : '🔥 現股多');
+
   document.getElementById('fwStats').innerHTML = `
-    <div>可用資金：<b>${fmtN(G.cash)} 元</b></div>
-    <div>持倉：<b>${mLbl} ${pos.qty} 張</b></div>
-    <div>均價 / 現價：<b>${fmtP(pos.avgPrice)} / ${fmtP(p)}</b></div>
-    <div>未實現：<b class="${unPnl>=0?'up-txt':'dn-txt'}">${fmtN(unPnl)} (${unPct>=0?'+':''}${unPct.toFixed(2)}%)</b></div>
-    <div style="grid-column:1/-1;">本局累積已實現盈虧：<b class="${realized>=0?'up-txt':'dn-txt'}">${fmtN(realized)} 元</b></div>`;
-  updateMktPreview();
+    <div>可用資金：<b>${fmtN(getFreeCash())} 元</b></div>
+    <div>目前槓桿率：<b style="color:${Math.abs(netLev)>1.5?UP:GOLD}">${netLev>=0?'+':''}${netLev.toFixed(2)}x</b></div>
+    <div>合計未實現：<b class="${unPnl>=0?'up-txt':'dn-txt'}">${fmtN(unPnl)} (${unPct>=0?'+':''}${unPct.toFixed(2)}%)</b></div>
+    <div>本局已實現：<b class="${realized>=0?'up-txt':'dn-txt'}">${fmtN(realized)} 元</b></div>`;
+
+  const bktHtml = ['cash', 'margin', 'short'].map(k => {
+    const pos = G.book[k], bm = BUCKET_META[k], sel = (k === fwSelectedBucket && pos) ? 'sel' : '';
+    if (!pos) return `<div class="bkt-card empty"><b>${bm.icon} ${bm.name}</b><br><span style="color:var(--muted)">0 張</span></div>`;
+    const mkt = p * pos.qty * 1000, ent = pos.avgPrice * pos.qty * 1000;
+    const intCost = k === 'margin' ? getMarginTotalInt(pos, bar.time) : 0;
+    const u = (bm.dir === 'long' ? (mkt - ent) : (ent - mkt)) - intCost;
+    const extra = k === 'margin' ? `借 ${(pos.loan/10000).toFixed(1)}萬` : (k === 'short' ? `保 ${(pos.ownCap/10000).toFixed(1)}萬` : `值 ${(mkt/10000).toFixed(1)}萬`);
+    return `<div class="bkt-card ${sel}" onclick="selectFwBucket('${k}')">
+      <b>${bm.icon} ${bm.name} ${pos.qty}張</b><br>
+      均 ${fmtP(pos.avgPrice)}｜${extra}<br>
+      <span class="${u>=0?'up-txt':'dn-txt'}">${u>=0?'+':''}${fmtN(u)}</span>
+    </div>`;
+  }).join('');
+  document.getElementById('fwBuckets').innerHTML = bktHtml;
+
+  document.getElementById('tabPay').disabled = !G.book.margin;
+  updateClosePreview();
+  updatePayPreview();
+
   const cl = document.getElementById('fwCondList');
-  if (!G.condOrders.length) {
-    cl.innerHTML = '<div style="color:var(--muted);text-align:center;padding:4px;">目前無有效條件單</div>';
+  const closePend = G.pendingOrders.filter(o => o.action === 'close');
+  if (!closePend.length && !G.condOrders.length) {
+    cl.innerHTML = '<div style="color:var(--muted);text-align:center;padding:4px;">目前無有效平倉委託或智慧條件單</div>';
   } else {
-    cl.innerHTML = G.condOrders.map(co => {
-      const nm = co.type === 'tp' ? '🎉 停利' : (co.type === 'trail' ? `📐 移停(${co.trailPct}%)` : '🛑 停損');
-      return `<div class="cond-row"><span><b>${nm}</b> ｜ 觸發 <b>${fmtP(co.triggerPrice)}</b> ｜ ${co.qty} 張</span><button class="pill-btn sm" onclick="cancelCondOrder(${co.id})">撤單</button></div>`;
+    const pRows = closePend.map(o => {
+      const lbl = o.orderType === 'mkt_open' ? '次日開盤市價' : `限價 ${fmtP(o.price)} (${o.tif})`;
+      return `<div class="cond-row"><span>📥 <b>${BUCKET_META[o.bucket].name}平倉</b>｜${lbl}｜${o.qty}張</span><button class="pill-btn sm" onclick="cancelPendingOrder(${o.id})">撤單</button></div>`;
     }).join('');
+    const cRows = G.condOrders.map(co => {
+      const nm = co.type === 'tp' ? '🎉 停利' : (co.type === 'trail' ? `📐 移停(${co.trailPct}%)` : '🛑 停損');
+      return `<div class="cond-row"><span><b>${BUCKET_META[co.bucket].name} ${nm}</b>｜觸發 <b>${fmtP(co.triggerPrice)}</b>｜${co.qty}張</span><button class="pill-btn sm" onclick="cancelCondOrder(${co.id})">撤單</button></div>`;
+    }).join('');
+    cl.innerHTML = pRows + cRows;
   }
 }
 
-function initDragModal() {
-  const win = document.getElementById('closeModal'), hd = document.getElementById('closeModalHead');
+function makeDraggable(winId, headId) {
+  const win = document.getElementById(winId), hd = document.getElementById(headId);
+  if (!win || !hd) return;
   let drag = false, dx = 0, dy = 0;
   hd.addEventListener('mousedown', (e) => {
     if (e.target.tagName === 'BUTTON') return;
@@ -3639,61 +4527,185 @@ function initDragModal() {
   window.addEventListener('mouseup', () => { drag = false; });
 }
 
-// ---------- 時間推進與條件單盤中觸價檢查 ----------
+// ---------- 整戶維持率與權益、槓桿率計算 ----------
+function computeMaintenanceRatio(price) {
+  const m = G.book.margin, s = G.book.short;
+  if (!m && !s) return null;
+  let num = 0, den = 0;
+  if (m && m.loan > 0) { num += price * m.qty * 1000; den += m.loan; }
+  if (s && s.qty > 0) { num += (s.proceeds + s.ownCap); den += price * s.qty * 1000; }
+  return den > 0 ? (num / den * 100) : null;
+}
+
+function computePortfolioTotals() {
+  const p = getCurPrice(), bar = getCurBar();
+  const dt = bar ? bar.time : '';
+  let equity = G.cash, unPnl = 0, totalOwnCap = 0, longVal = 0, shortVal = 0;
+
+  if (G.book.cash) {
+    const c = G.book.cash, mkt = p * c.qty * 1000, ent = c.avgPrice * c.qty * 1000;
+    const estExitCost = calcFee(mkt) + mkt * G.taxRate;
+    equity += mkt; longVal += mkt; totalOwnCap += c.ownCap;
+    unPnl += (mkt - ent - c.entryFeeTax - estExitCost);
+  }
+  if (G.book.margin) {
+    const m = G.book.margin, mkt = p * m.qty * 1000, ent = m.avgPrice * m.qty * 1000;
+    const accInt = getMarginTotalInt(m, dt);
+    const estExitCost = calcFee(mkt) + mkt * G.taxRate;
+    equity += (mkt - m.loan - accInt); longVal += mkt; totalOwnCap += m.ownCap;
+    unPnl += (mkt - ent - m.entryFeeTax - accInt - estExitCost);
+  }
+  if (G.book.short) {
+    const s = G.book.short, mkt = p * s.qty * 1000, ent = s.avgPrice * s.qty * 1000;
+    const estExitCost = calcFee(mkt);
+    equity += (s.ownCap + (ent - mkt)); shortVal += mkt; totalOwnCap += s.ownCap;
+    unPnl += (ent - mkt - s.entryFeeTax - s.entryCredit - estExitCost);
+  }
+
+  const netVal = longVal - shortVal, grossVal = longVal + shortVal;
+  const netLev = equity > 0 ? (netVal / equity) : 0;
+  const grossLev = equity > 0 ? (grossVal / equity) : 0;
+  return { equity, unPnl, totalOwnCap, longVal, shortVal, netVal, grossVal, netLev, grossLev };
+}
+
+// ---------- 時間推進 ----------
 function stepDays(n) {
   if (!G.active || G.finished) return;
   let moved = 0;
   for (let s = 0; s < n; s++) {
     if (G.curIdx >= alignedStk.length - 1) {
       stopAuto();
-      if (G.isInfinite) {
-        logEvent('📌 已推進至歷史資料最後一天，請點擊「🏁 結算看答案」進行結算。');
-      } else {
-        finishRound();
-        return;
-      }
+      if (G.isInfinite) logEvent('📌 已推進至歷史資料最後一天，請點擊「🏁 結算看答案」進行結算。');
+      else { finishRound(); return; }
       break;
     }
     if (!G.isInfinite && G.curIdx >= G.endIdx) { finishRound(); return; }
 
+    const prevClose = alignedStk[G.curIdx].close;
     G.curIdx++; moved++;
     const bar = alignedStk[G.curIdx];
-    if (G.pos) {
-      G.pos.highSince = Math.max(G.pos.highSince, bar.high);
-      G.pos.lowSince = Math.min(G.pos.lowSince, bar.low);
-      // 更新移動停損線
-      for (const co of G.condOrders) {
-        if (co.type === 'trail') {
-          co.triggerPrice = G.pos.dir === 'long'
-            ? Math.max(co.triggerPrice, G.pos.highSince * (1 - co.trailPct / 100))
-            : Math.min(co.triggerPrice, G.pos.lowSince * (1 + co.trailPct / 100));
-        }
+    ensureTodayNavSnapshot();
+
+    const limPct = G.is2xEtf ? 0.19 : 0.095;
+    const lockedUp = (bar.open === bar.high && bar.high === bar.low && prevClose > 0 && (bar.close / prevClose - 1) >= limPct);
+    const lockedDown = (bar.open === bar.low && bar.high === bar.low && prevClose > 0 && (bar.close / prevClose - 1) <= -limPct);
+
+    // 1. 追繳到期 (T+2) 強制斷頭
+    if (G.marginCallDays >= 2 && (G.book.margin || G.book.short)) {
+      if (G.book.margin && !lockedDown) executeFillClose('margin', G.book.margin.qty, bar.open, bar, '💀 維持率追繳逾期開盤斷頭');
+      else if (G.book.margin && lockedDown) logEvent('⚠️ 一字跌停鎖死，融資斷頭賣單無法成交，風險持續擴大！');
+      if (G.book.short && !lockedUp) executeFillClose('short', G.book.short.qty, bar.open, bar, '💀 融券追繳逾期開盤回補');
+      G.marginCallDays = 0;
+    }
+
+    // 2. 處理盤後委託單（先平倉再進場）
+    const orderedPending = [
+      ...G.pendingOrders.filter(o => o.action === 'close'),
+      ...G.pendingOrders.filter(o => o.action === 'open')
+    ];
+    const nextPending = [];
+    for (const po of orderedPending) {
+      const bm = BUCKET_META[po.bucket];
+      const isBuySide = (po.action === 'open' && bm.dir === 'long') || (po.action === 'close' && bm.dir === 'short');
+      if (po.action === 'close' && !G.book[po.bucket]) continue;
+
+      let filled = false, execPx = null, tag = '';
+      if (isBuySide && lockedUp) {
+        if (po.tif === 'GTC') nextPending.push(po);
+        else logEvent(`⚠️ <b>一字漲停鎖死</b>：${bm.name} ${po.qty}張 委託無法成交，ROD 已失效。`);
+        continue;
       }
-      // 1. 維持率強制斷頭 (<130%)
-      if (G.pos.mode === 'margin' && G.pos.loan > 0 && (bar.low * G.pos.qty * 1000 / G.pos.loan) * 100 < 130) {
-        closePosition('💀 融資維持率 <130% 斷頭', Math.min(bar.open, G.pos.loan * 1.3 / (G.pos.qty * 1000))); break;
-      } else if (G.pos.mode === 'short' && ((G.pos.avgPrice * (1 + G.shortMarginRatio)) / bar.high) * 100 < 130) {
-        closePosition('💀 融券維持率 <130% 追繳回補', Math.max(bar.open, G.pos.avgPrice * (1 + G.shortMarginRatio) / 1.3)); break;
+      if (!isBuySide && lockedDown) {
+        if (po.tif === 'GTC') nextPending.push(po);
+        else logEvent(`⚠️ <b>一字跌停鎖死</b>：${bm.name} ${po.qty}張 委託無法成交，ROD 已失效。`);
+        continue;
       }
-      // 2. 逐筆檢核智慧條件單
-      for (const co of [...G.condOrders]) {
-        if (!G.pos) break;
-        let hit = false, execPx = co.triggerPrice;
-        if (G.pos.dir === 'long') {
-          if ((co.type === 'sl' || co.type === 'trail') && bar.low <= co.triggerPrice) { hit = true; execPx = Math.min(bar.open, co.triggerPrice); }
-          else if (co.type === 'tp' && bar.high >= co.triggerPrice) { hit = true; execPx = Math.max(bar.open, co.triggerPrice); }
+
+      if (po.orderType === 'mkt_open') {
+        filled = true; execPx = bar.open; tag = '開盤市價';
+      } else if (po.orderType === 'limit') {
+        if (isBuySide) {
+          if (bar.open <= po.price) { filled = true; execPx = bar.open; tag = '開盤優價限價'; }
+          else if (bar.low <= po.price) { filled = true; execPx = po.price; tag = '盤中限價'; }
         } else {
-          if ((co.type === 'sl' || co.type === 'trail') && bar.high >= co.triggerPrice) { hit = true; execPx = Math.max(bar.open, co.triggerPrice); }
-          else if (co.type === 'tp' && bar.low <= co.triggerPrice) { hit = true; execPx = Math.min(bar.open, co.triggerPrice); }
+          if (bar.open >= po.price) { filled = true; execPx = bar.open; tag = '開盤優價限價'; }
+          else if (bar.high >= po.price) { filled = true; execPx = po.price; tag = '盤中限價'; }
         }
-        if (hit) {
-          G.condOrders = G.condOrders.filter(x => x.id !== co.id);
-          const lbl = co.type === 'tp' ? '🎉 條件單停利' : (co.type === 'trail' ? '📐 移動停損觸發' : '🛑 條件單停損');
-          closePosition(lbl, execPx, Math.min(co.qty, G.pos.qty));
+      } else if (po.orderType === 'stop') {
+        if (isBuySide) {
+          if (bar.open >= po.price) { filled = true; execPx = bar.open; tag = '開盤突破觸價'; }
+          else if (bar.high >= po.price) { filled = true; execPx = po.price; tag = '盤中突破觸價'; }
+        } else {
+          if (bar.open <= po.price) { filled = true; execPx = bar.open; tag = '開盤跌破觸價'; }
+          else if (bar.low <= po.price) { filled = true; execPx = po.price; tag = '盤中跌破觸價'; }
         }
+      }
+
+      if (filled) {
+        po.reserved = 0;
+        G.pendingOrders = G.pendingOrders.filter(x => x.id !== po.id);
+        if (po.action === 'open') executeFillOpen(po.bucket, po.qty, execPx, bar, tag);
+        else executeFillClose(po.bucket, po.qty, execPx, bar, `${tag}平倉`);
+      } else {
+        if (po.tif === 'GTC') nextPending.push(po);
+        else logEvent(`⌛ ROD 未成交失效：${bm.name}${po.action==='open'?'進場':'平倉'} ${po.qty}張 @ ${fmtP(po.price)}（圈存已釋放）`);
       }
     }
-    const eq = computeEquity(); if (eq > G.peakEq) G.peakEq = eq; G.mdd = Math.min(G.mdd, (eq / G.peakEq - 1) * 100);
+    G.pendingOrders = nextPending;
+
+    // 3. 檢核智慧條件單
+    for (const k of ['cash', 'margin', 'short']) {
+      const pos = G.book[k]; if (!pos) continue;
+      pos.highSince = Math.max(pos.highSince, bar.high);
+      pos.lowSince = Math.min(pos.lowSince, bar.low);
+    }
+    for (const co of G.condOrders) {
+      const pos = G.book[co.bucket]; if (!pos) continue;
+      if (co.type === 'trail') {
+        co.triggerPrice = BUCKET_META[co.bucket].dir === 'long'
+          ? Math.max(co.triggerPrice, pos.highSince * (1 - co.trailPct / 100))
+          : Math.min(co.triggerPrice, pos.lowSince * (1 + co.trailPct / 100));
+      }
+    }
+    for (const co of [...G.condOrders]) {
+      const pos = G.book[co.bucket]; if (!pos) continue;
+      const isLong = BUCKET_META[co.bucket].dir === 'long';
+      if ((isLong && lockedDown) || (!isLong && lockedUp)) continue;
+      let hit = false, execPx = co.triggerPrice;
+      if (isLong) {
+        if ((co.type === 'sl' || co.type === 'trail') && bar.low <= co.triggerPrice) { hit = true; execPx = Math.min(bar.open, co.triggerPrice); }
+        else if (co.type === 'tp' && bar.high >= co.triggerPrice) { hit = true; execPx = Math.max(bar.open, co.triggerPrice); }
+      } else {
+        if ((co.type === 'sl' || co.type === 'trail') && bar.high >= co.triggerPrice) { hit = true; execPx = Math.max(bar.open, co.triggerPrice); }
+        else if (co.type === 'tp' && bar.low <= co.triggerPrice) { hit = true; execPx = Math.min(bar.open, co.triggerPrice); }
+      }
+      if (hit) {
+        G.condOrders = G.condOrders.filter(x => x.id !== co.id);
+        const lbl = co.type === 'tp' ? '🎉 條件單停利' : (co.type === 'trail' ? '📐 移動停損觸發' : '🛑 條件單停損');
+        executeFillClose(co.bucket, Math.min(co.qty, pos.qty), execPx, bar, lbl);
+      }
+    }
+
+    // 4. 收盤檢核整戶維持率
+    const mr = computeMaintenanceRatio(bar.close);
+    if (mr !== null && mr < 130) {
+      G.marginCallDays++;
+      const rem = Math.max(0, 2 - G.marginCallDays);
+      logEvent(rem > 0
+        ? `🚨 <b>追繳通知！</b>收盤整戶維持率 <b class="up-txt">${mr.toFixed(1)}%</b> (&lt;130%)，剩餘 ${rem} 日補救！`
+        : `🚨 <b>追繳逾期警告！</b>維持率連續 2 日低於 130% (${mr.toFixed(1)}%)，次日開盤將強制斷頭！`
+      );
+    } else if (G.marginCallDays > 0) {
+      logEvent(`✅ 整戶維持率回升至安全水位，解除追繳警報。`);
+      G.marginCallDays = 0;
+    }
+
+    // 5. 更新收盤淨值快照、回撤與最高槓桿
+    const snap = ensureTodayNavSnapshot();
+    const { grossLev } = computePortfolioTotals();
+    if (snap) G.mdd = Math.min(G.mdd, snap.dd);
+    G.maxLev = Math.max(G.maxLev, grossLev);
+
     if (!G.isInfinite && G.curIdx >= G.endIdx) { finishRound(); return; }
     if (G.isInfinite && G.curIdx >= alignedStk.length - 1) {
       stopAuto();
@@ -3702,8 +4714,12 @@ function stepDays(n) {
     }
   }
   if (moved > 0) {
+    if (document.getElementById('inOrdType').value === 'mkt_open') {
+      document.getElementById('inOrdPx').value = getCurPrice().toFixed(2);
+    }
     renderBothCharts(moved, false);
     refreshHUD();
+    renderTradeLog();
   }
 }
 
@@ -3714,77 +4730,349 @@ function toggleAutoPlay() {
   autoTimer = setInterval(() => { if (!G.active || G.finished) { stopAuto(); return; } stepDays(1); }, 550);
 }
 
-function computeEquity() {
-  if (!G.pos) return G.cash;
-  const p = getCurPrice(), pos = G.pos, mktVal = p * pos.qty * 1000, entryAmt = pos.avgPrice * pos.qty * 1000;
-  if (pos.dir === 'long') {
-    const accInt = pos.loan > 0 ? pos.loan * G.marginRate * (calDaysBetween(pos.entryDate, alignedStk[G.curIdx].time) / 365.0) : 0;
-    return G.cash + (mktVal - pos.loan - accInt);
+// ---------- 需求 1：結算全方位績效分析 ＋ 互動式淨值曲線 ＋ 每日淨值明細表 ----------
+function renderNavTable(filterMode) {
+  navTableFilter = filterMode || navTableFilter;
+  const bAll = document.getElementById('btnNavAll'), bOps = document.getElementById('btnNavOps');
+  if (bAll) bAll.classList.toggle('active', navTableFilter === 'all');
+  if (bOps) bOps.classList.toggle('active', navTableFilter === 'ops');
+
+  const tb = document.getElementById('navTblBody');
+  if (!tb) return;
+  const rows = navTableFilter === 'ops'
+    ? G.navHistory.filter(x => x.ops.length > 0 || x.dayNum === 0 || x.idx === G.curIdx)
+    : G.navHistory;
+
+  tb.innerHTML = rows.slice().reverse().map(r => {
+    const hasOp = r.ops.length > 0;
+    const opHtml = hasOp ? r.ops.join('<br>') : '<span style="color:var(--muted)">—</span>';
+    const levTxt = Math.abs(r.netLev) < 0.01 ? '0.00x' : `${r.netLev>=0?'+':''}${r.netLev.toFixed(2)}x`;
+    return `<tr class="${hasOp ? 'has-op' : ''}">
+      <td class="c">${r.dayTag}</td>
+      <td class="c">${r.date}</td>
+      <td>${fmtP(r.close)}</td>
+      <td><b>${fmtN(r.equity)}</b></td>
+      <td class="${r.dailyRet>=0?'up-txt':'dn-txt'}">${r.dailyRet>=0?'+':''}${r.dailyRet.toFixed(2)}%</td>
+      <td class="${r.cumRet>=0?'up-txt':'dn-txt'}">${r.cumRet>=0?'+':''}${r.cumRet.toFixed(2)}%</td>
+      <td style="color:${r.dd<-10?UP:'#cbd5e1'}">${r.dd.toFixed(2)}%</td>
+      <td class="c">${levTxt}</td>
+      <td class="l" style="max-width:260px;white-space:normal;">${opHtml}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderEquityCurveChart() {
+  const el = document.getElementById('eqChartEl');
+  if (!el || !G.navHistory.length) return;
+  if (eqChart) { try { eqChart.remove(); } catch (_) {} eqChart = null; }
+
+  eqChart = LightweightCharts.createChart(el, {
+    width: el.clientWidth, height: 255,
+    layout: { background: { color: '#000000' }, textColor: '#9a9aa6', fontSize: 11 },
+    grid: { vertLines: { color: 'rgba(255,255,255,.04)' }, horzLines: { color: 'rgba(255,255,255,.05)' } },
+    crosshair: { mode: 0 },
+    rightPriceScale: { borderColor: '#241c33', scaleMargins: { top: 0.16, bottom: 0.12 } },
+    timeScale: { borderColor: '#241c33', rightOffset: 3 }
+  });
+
+  const eqSer = eqChart.addAreaSeries({
+    lineColor: '#60a5fa', topColor: 'rgba(96,165,250,.32)', bottomColor: 'rgba(96,165,250,.02)',
+    lineWidth: 2.5, priceLineVisible: true, lastValueVisible: true
+  });
+  const bhSer = eqChart.addLineSeries({
+    color: 'rgba(203,213,225,.55)', lineWidth: 1.5, lineStyle: 2,
+    priceLineVisible: false, lastValueVisible: true, title: '標的B&H'
+  });
+
+  eqSer.setData(G.navHistory.map(r => ({ time: r.date, value: Math.round(r.equity) })));
+  bhSer.setData(G.navHistory.map(r => ({ time: r.date, value: Math.round(r.bhEquity) })));
+  eqSer.createPriceLine({ price: G.initCap, color: 'rgba(255,200,61,.45)', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '初始本金' });
+
+  // 將操作標記直接融入淨值曲線
+  const eqMarkers = [];
+  for (const r of G.navHistory) {
+    if (!r.ops.length) continue;
+    const hasBuy = r.opTypes.includes('buy');
+    const hasShort = r.opTypes.includes('short');
+    const hasClose = r.opTypes.includes('close');
+    if (hasClose && !hasBuy && !hasShort) {
+      eqMarkers.push({ time: r.date, position: 'aboveBar', color: GOLD, shape: 'circle', text: r.ops.length > 1 ? `平(${r.ops.length})` : '平' });
+    } else if (hasBuy) {
+      eqMarkers.push({ time: r.date, position: 'belowBar', color: UP, shape: 'arrowUp', text: hasClose ? '調倉' : '買' });
+    } else if (hasShort) {
+      eqMarkers.push({ time: r.date, position: 'aboveBar', color: '#38bdf8', shape: 'arrowDown', text: hasClose ? '調倉' : '空' });
+    }
   }
-  return G.cash + pos.ownCap + (entryAmt - mktVal);
+  eqSer.setMarkers(eqMarkers);
+  eqChart.timeScale().fitContent();
+
+  const byDate = new Map(G.navHistory.map(r => [r.date, r]));
+  const lg = document.getElementById('eqLegend');
+  const showEq = (t) => {
+    const r = (t && byDate.has(t)) ? byDate.get(t) : G.navHistory[G.navHistory.length - 1];
+    if (!r || !lg) return;
+    const rc = r.cumRet >= 0 ? UP : DN;
+    const opLine = r.ops.length ? `<br><span style="color:#FFC83D;font-weight:800;">操作：${r.ops.join(' ｜ ')}</span>` : '';
+    lg.innerHTML =
+      `<b style="color:#fff">${r.date} (${r.dayTag})</b> 總權益 <b style="color:#60a5fa">$${fmtN(r.equity)}</b> ` +
+      `<span style="color:${rc}">(${r.cumRet>=0?'+':''}${r.cumRet.toFixed(2)}%)</span> ｜ 回撤 <b>${r.dd.toFixed(2)}%</b> ｜ 槓桿 <b>${r.netLev>=0?'+':''}${r.netLev.toFixed(2)}x</b> ｜ 標的B&H $${fmtN(r.bhEquity)}${opLine}`;
+  };
+  eqChart.subscribeCrosshairMove(p => showEq(typeof p.time === 'string' ? p.time : null));
+  showEq(null);
 }
 
 function finishRound() {
-  stopAuto(); hideCloseModal(); if (!G.active || G.finished) return;
-  if (G.pos) closePosition('🏁 回合結束結算');
+  stopAuto(); hideCloseModal(); hideRebalModal(); if (!G.active || G.finished) return;
+  G.pendingOrders = []; G.condOrders = [];
+  const bar = getCurBar();
+  for (const k of ['margin', 'cash', 'short']) {
+    if (G.book[k]) executeFillClose(k, G.book[k].qty, bar.close, bar, '🏁 回合結束結算');
+  }
+  const finalSnap = ensureTodayNavSnapshot();
+  if (finalSnap) G.mdd = Math.min(G.mdd, finalSnap.dd);
+
   G.finished = true;
   renderBothCharts(0, false);
   refreshHUD();
   renderTradeLog();
-  renderEventFeed(); // 需求 2：結算後右下角操作列表全部改為實際日期
-  const eq = computeEquity(), totRet = (eq / G.initCap - 1) * 100;
+  renderEventFeed();
+
+  const { equity } = computePortfolioTotals();
+  const netProfit = equity - G.initCap;
+  const totRet = (equity / G.initCap - 1) * 100;
   const stkBh = (alignedStk[G.curIdx].close / alignedStk[G.startIdx].close - 1) * 100;
   const idxBh = (alignedIdx[G.curIdx].close / alignedIdx[G.startIdx].close - 1) * 100;
   const alpha = totRet - stkBh;
-  const daysPlayed = G.curIdx - G.startIdx;
+  const daysPlayed = Math.max(1, G.curIdx - G.startIdx);
+
+  // 量化進階指標計算
+  const nTr = G.trades.length;
+  const wins = G.trades.filter(t => t.netPnl > 0);
+  const losses = G.trades.filter(t => t.netPnl <= 0);
+  const wrVal = nTr ? (wins.length / nTr * 100) : 0;
+  const wrStr = nTr ? `${wrVal.toFixed(1)}%` : '—';
+  const grossWin = wins.reduce((s, t) => s + t.netPnl, 0);
+  const grossLoss = Math.abs(losses.reduce((s, t) => s + t.netPnl, 0));
+  const pfStr = grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : (grossWin > 0 ? '∞' : '—');
+  const avgWin = wins.length ? (grossWin / wins.length) : 0;
+  const avgLoss = losses.length ? (grossLoss / losses.length) : 0;
+  const rrStr = (avgWin > 0 && avgLoss > 0) ? (avgWin / avgLoss).toFixed(2) : (avgWin > 0 ? '∞' : '—');
+  const expVal = nTr ? (G.trades.reduce((s, t) => s + t.netPnl, 0) / nTr) : 0;
+  const avgHold = nTr ? (G.trades.reduce((s, t) => s + (t.holdDays || 1), 0) / nTr) : 0;
+
+  // 日報酬序列 → 年化報酬、Sharpe、Calmar
+  const dRets = G.navHistory.slice(1).map(r => r.dailyRet / 100.0);
+  let sharpeStr = '—';
+  if (dRets.length >= 2) {
+    const meanR = dRets.reduce((a, b) => a + b, 0) / dRets.length;
+    const varR = dRets.reduce((a, b) => a + (b - meanR) ** 2, 0) / (dRets.length - 1);
+    const sdR = Math.sqrt(varR);
+    sharpeStr = sdR > 1e-8 ? ((meanR / sdR) * Math.sqrt(252)).toFixed(2) : '—';
+  }
+  const annRet = (Math.pow(Math.max(0.01, equity / G.initCap), 252 / daysPlayed) - 1) * 100;
+  const calmarStr = Math.abs(G.mdd) > 0.01 ? (annRet / Math.abs(G.mdd)).toFixed(2) : '—';
+  const totCost = G.totalFeeTax + G.totalCreditCost;
   const rank = (totRet >= 15 || alpha >= 10) ? 'S' : ((totRet >= 5 || alpha >= 3) ? 'A' : (totRet >= 0 ? 'B' : (totRet >= -8 ? 'C' : 'D')));
+
   const rb = document.getElementById('resultBanner');
   rb.style.display = 'block';
-  rb.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;"><div style="display:flex;align-items:center;gap:14px;"><div class="rank-badge">${rank}</div><div><div style="font-size:1.1rem;font-weight:900;color:var(--gold);">🏁 本局揭曉：${rawStkName}（${alignedStk[G.startIdx].time} ～ ${alignedStk[G.curIdx].time}，共 ${daysPlayed} 交易日）</div><div style="font-size:.88rem;margin-top:3px;">你的總報酬：<b class="${totRet>=0?'up-txt':'dn-txt'}">${totRet>=0?'+':''}${totRet.toFixed(2)}%</b>（${fmtN(eq - G.initCap)} 元）｜標的 B&H：<b>${stkBh>=0?'+':''}${stkBh.toFixed(2)}%</b>｜大盤同期：<b>${idxBh>=0?'+':''}${idxBh.toFixed(2)}%</b>｜超額報酬 (Alpha)：<b class="${alpha>=0?'up-txt':'dn-txt'}">${alpha>=0?'+':''}${alpha.toFixed(2)}%</b></div></div></div><button class="pill-btn gold" onclick="startNewRound()">🎲 再來一局</button></div>`;
+  rb.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+      <div style="display:flex;align-items:center;gap:14px;">
+        <div class="rank-badge">${rank}</div>
+        <div>
+          <div style="font-size:1.1rem;font-weight:900;color:var(--gold);">
+            🏁 本局交易績效分析：${rawStkName}（${alignedStk[G.startIdx].time} ～ ${alignedStk[G.curIdx].time}，共 ${daysPlayed} 交易日）
+          </div>
+          <div style="font-size:.84rem;color:#cbd5e1;margin-top:2px;">
+            標的同期 B&H：<b>${stkBh>=0?'+':''}${stkBh.toFixed(2)}%</b> ｜ 大盤同期：<b>${idxBh>=0?'+':''}${idxBh.toFixed(2)}%</b> ｜ 期末淨值：<b>$${fmtN(equity)}</b>
+          </div>
+        </div>
+      </div>
+      <button class="pill-btn gold" onclick="startNewRound()">🎲 再來一局</button>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-lbl">總報酬率</div>
+        <div class="kpi-val ${totRet>=0?'up-txt':'dn-txt'}">${totRet>=0?'+':''}${totRet.toFixed(2)}%</div>
+        <div class="kpi-sub">淨損益 ${netProfit>=0?'+':''}${fmtN(netProfit)} 元</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">最大回撤 (MDD)</div>
+        <div class="kpi-val ${G.mdd<-10?'up-txt':''}">${G.mdd.toFixed(2)}%</div>
+        <div class="kpi-sub">Calmar 比率：${calmarStr}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">Profit Factor</div>
+        <div class="kpi-val" style="color:var(--gold);">${pfStr}</div>
+        <div class="kpi-sub">總賺 ${fmtN(grossWin)} / 總賠 ${fmtN(grossLoss)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">平均盈虧比</div>
+        <div class="kpi-val">${rrStr}</div>
+        <div class="kpi-sub">均賺 ${fmtN(avgWin)} / 均賠 ${fmtN(avgLoss)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">勝率 (Win Rate)</div>
+        <div class="kpi-val">${wrStr}</div>
+        <div class="kpi-sub">共 ${nTr} 筆（${wins.length}勝 / ${losses.length}敗）</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">超額報酬 (Alpha)</div>
+        <div class="kpi-val ${alpha>=0?'up-txt':'dn-txt'}">${alpha>=0?'+':''}${alpha.toFixed(2)}%</div>
+        <div class="kpi-sub">對比標的買進持有</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">夏普比率 (Sharpe)</div>
+        <div class="kpi-val">${sharpeStr}</div>
+        <div class="kpi-sub">年化報酬約 ${annRet>=0?'+':''}${annRet.toFixed(1)}%</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">單筆期望值</div>
+        <div class="kpi-val ${expVal>=0?'up-txt':'dn-txt'}">${expVal>=0?'+':''}${fmtN(expVal)}</div>
+        <div class="kpi-sub">平均持有 ${avgHold.toFixed(1)} 交易日</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">最高使用槓桿</div>
+        <div class="kpi-val" style="color:${G.maxLev>1.8?UP:GOLD}">${G.maxLev.toFixed(2)}x</div>
+        <div class="kpi-sub">風險曝險峰值</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">累計稅費 ＋ 信用息</div>
+        <div class="kpi-val">${fmtN(totCost)} 元</div>
+        <div class="kpi-sub">佔本金 ${(totCost/G.initCap*100).toFixed(2)}%</div>
+      </div>
+    </div>
+
+    <div class="eq-chart-wrap">
+      <div class="eq-chart-head">
+        <span>📈 資產淨值曲線（藍線＝你的淨值｜灰虛線＝標的 B&amp;H｜箭頭／圓點＝買賣調倉紀錄）</span>
+        <span style="font-size:.75rem;color:var(--muted);">滑鼠移至曲線可逐日檢視淨值與當日操作</span>
+      </div>
+      <div class="eq-lg" id="eqLegend"></div>
+      <div id="eqChartEl" style="width:100%;height:255px;"></div>
+    </div>
+
+    <div class="nav-tbl-wrap">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;">
+        <span style="font-size:.85rem;font-weight:800;color:var(--gold);">📊 每日淨值與操作明細表</span>
+        <div class="grp">
+          <button class="pill-btn sm active" id="btnNavAll" onclick="renderNavTable('all')">全部交易日 (${G.navHistory.length})</button>
+          <button class="pill-btn sm" id="btnNavOps" onclick="renderNavTable('ops')">僅顯示操作日 (${G.navHistory.filter(x=>x.ops.length>0).length})</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto;max-height:235px;">
+        <table>
+          <thead>
+            <tr>
+              <th class="c">天數</th><th class="c">日期</th><th>標的收盤</th><th>帳戶淨值(元)</th>
+              <th>日報酬%</th><th>累計報酬%</th><th>回撤%</th><th class="c">槓桿率</th><th class="l">當日操作紀錄</th>
+            </tr>
+          </thead>
+          <tbody id="navTblBody"></tbody>
+        </table>
+      </div>
+    </div>`;
+
+  renderNavTable('all');
+  requestAnimationFrame(() => renderEquityCurveChart());
+  rb.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderPendingBox() {
+  const el = document.getElementById('pendingBox');
+  if (!G.pendingOrders.length) {
+    el.innerHTML = '<div style="color:var(--muted);text-align:center;">目前無待成交委託單（送出委託後按「▶ 下一天」或空白鍵撮合）</div>';
+    return;
+  }
+  el.innerHTML = G.pendingOrders.map(o => {
+    const bm = BUCKET_META[o.bucket];
+    const act = o.action === 'open' ? (bm.dir === 'long' ? '買進' : '放空') : '平倉';
+    const pxStr = o.orderType === 'mkt_open' ? '次日開盤市價' : `${o.orderType==='stop'?'觸價':'限價'} ${fmtP(o.price)} (${o.tif})`;
+    const resTxt = o.reserved > 0 ? `｜圈存 ${fmtN(o.reserved)}` : '';
+    return `<div class="cond-row">
+      <span>📥 <b>${bm.icon} ${bm.name}${act} ${o.qty}張</b>｜${pxStr}${resTxt}</span>
+      <button class="pill-btn sm" onclick="cancelPendingOrder(${o.id})">撤單</button>
+    </div>`;
+  }).join('');
 }
 
 function refreshHUD() {
-  const eq = computeEquity(), totRet = (eq / G.initCap - 1) * 100;
-  document.getElementById('hudEq').textContent = fmtN(eq);
+  const { equity, unPnl, totalOwnCap, longVal, shortVal, netVal, grossVal, netLev, grossLev } = computePortfolioTotals();
+  const totRet = (equity / G.initCap - 1) * 100;
+  const freeCash = getFreeCash(), reserved = getReservedCash();
+
+  document.getElementById('hudEq').textContent = fmtN(equity);
   document.getElementById('hudRet').innerHTML = `總報酬 <b class="${totRet>=0?'up-txt':'dn-txt'}">${totRet>=0?'+':''}${totRet.toFixed(2)}%</b>`;
   document.getElementById('hudEqCard').className = `hud-card ${totRet>=0?'up':'dn'}`;
-  document.getElementById('hudCash').textContent = fmtN(G.cash);
-  document.getElementById('hudCapUse').textContent = `資金使用率 ${Math.max(0, Math.min(100, (1 - G.cash / Math.max(1, eq)) * 100)).toFixed(1)}%`;
 
-  const p = getCurPrice();
-  if (G.pos) {
-    const pos = G.pos, mkt = p * pos.qty * 1000, ent = pos.avgPrice * pos.qty * 1000;
-    const unPnl = pos.dir === 'long' ? (mkt - ent) : (ent - mkt), unPct = pos.ownCap > 0 ? (unPnl / pos.ownCap * 100) : 0;
-    const mLbl = pos.mode === 'margin' ? '融資多' : (pos.mode === 'short' ? '融券空' : '現股多');
-    document.getElementById('hudPos').textContent = `${mLbl} ${pos.qty} 張`;
-    document.getElementById('hudUnpnl').innerHTML = `均價 ${fmtP(pos.avgPrice)}｜<b class="${unPnl>=0?'up-txt':'dn-txt'}">${fmtN(unPnl)} (${unPct>=0?'+':''}${unPct.toFixed(2)}%)</b>`;
+  document.getElementById('hudCash').textContent = fmtN(freeCash);
+  const capUse = Math.max(0, Math.min(100, (1 - freeCash / Math.max(1, equity)) * 100));
+  document.getElementById('hudCapUse').textContent = reserved > 0
+    ? `圈存 ${fmtN(reserved)} 元｜使用率 ${capUse.toFixed(1)}%`
+    : `資金使用率 ${capUse.toFixed(1)}%`;
+
+  const parts = [];
+  if (G.book.cash) parts.push(`現${G.book.cash.qty}`);
+  if (G.book.margin) parts.push(`融${G.book.margin.qty}`);
+  if (G.book.short) parts.push(`券${G.book.short.qty}`);
+  if (parts.length) {
+    const unPct = totalOwnCap > 0 ? (unPnl / totalOwnCap * 100) : 0;
+    document.getElementById('hudPos').textContent = parts.join(' / ') + ' 張';
+    document.getElementById('hudUnpnl').innerHTML = `未實現 <b class="${unPnl>=0?'up-txt':'dn-txt'}">${fmtN(unPnl)} (${unPct>=0?'+':''}${unPct.toFixed(2)}%)</b>`;
     document.getElementById('hudPosCard').className = `hud-card ${unPnl>=0?'up':'dn'}`;
-    document.getElementById('btnClose').disabled = false;
-    document.getElementById('sltpStatus').textContent = `有效條件單：${G.condOrders.length} 筆`;
-    const mf = document.getElementById('maintFill'), mv = document.getElementById('maintVal');
-    if (pos.mode === 'margin' && pos.loan > 0) {
-      const r = (mkt / pos.loan) * 100; mv.textContent = `融資維持率 ${r.toFixed(1)}%`; mv.style.color = r < 140 ? UP : (r < 155 ? GOLD : '#86efac');
-      mf.style.width = `${Math.max(5, Math.min(100, (r - 120) / 80 * 100))}%`; mf.className = `maint-fill ${r<140?'danger':(r<155?'warn':'')}`;
-    } else if (pos.mode === 'short') {
-      const r = ((pos.avgPrice * (1 + G.shortMarginRatio)) / p) * 100; mv.textContent = `融券維持率 ${r.toFixed(1)}%`; mv.style.color = r < 140 ? UP : (r < 155 ? GOLD : '#86efac');
-      mf.style.width = `${Math.max(5, Math.min(100, (r - 120) / 80 * 100))}%`; mf.className = `maint-fill ${r<140?'danger':(r<155?'warn':'')}`;
-    } else { mv.textContent = '現股持倉（無追繳風險）'; mv.style.color = '#86efac'; mf.style.width = '100%'; mf.className = 'maint-fill'; }
+    document.getElementById('btnClose').disabled = G.finished;
   } else {
-    document.getElementById('hudPos').textContent = '空手'; document.getElementById('hudUnpnl').textContent = '等待進場機會';
-    document.getElementById('hudPosCard').className = 'hud-card'; document.getElementById('btnClose').disabled = true;
-    document.getElementById('sltpStatus').textContent = '有效條件單：0 筆';
-    document.getElementById('maintVal').textContent = '無信用部位（安全）'; document.getElementById('maintVal').style.color = '#86efac';
-    document.getElementById('maintFill').style.width = '100%'; document.getElementById('maintFill').className = 'maint-fill';
+    document.getElementById('hudPos').textContent = '空手';
+    document.getElementById('hudUnpnl').textContent = '等待進場機會';
+    document.getElementById('hudPosCard').className = 'hud-card';
+    document.getElementById('btnClose').disabled = true;
   }
-  const wins = G.trades.filter(t => t.netPnl > 0).length;
-  document.getElementById('hudMdd').textContent = `${G.mdd.toFixed(2)}%`;
-  document.getElementById('hudWr').textContent = `已平倉 ${G.trades.length} 筆（勝率 ${G.trades.length ? (wins/G.trades.length*100).toFixed(0)+'%' : '—'}）`;
+
+  const levEl = document.getElementById('hudLev'), levSub = document.getElementById('hudLevSub'), levCard = document.getElementById('hudLevCard');
+  if (grossVal <= 0) {
+    levEl.textContent = '0.00x 空手'; levEl.style.color = '#ffffff';
+    levSub.textContent = '總曝險 0 元'; levCard.className = 'hud-card';
+  } else if (longVal > 0 && shortVal > 0) {
+    levEl.textContent = `${netLev >= 0 ? '+' : ''}${netLev.toFixed(2)}x ${netLev >= 0 ? '淨多' : '淨空'}`;
+    levEl.style.color = GOLD;
+    levSub.textContent = `總槓桿 ${grossLev.toFixed(2)}x｜多${(longVal/1e4).toFixed(0)}萬/空${(shortVal/1e4).toFixed(0)}萬`;
+    levCard.className = 'hud-card';
+  } else if (netLev > 0) {
+    levEl.textContent = `+${netLev.toFixed(2)}x 做多`; levEl.style.color = UP;
+    levSub.textContent = `多頭曝險 ${fmtN(longVal)} 元`; levCard.className = 'hud-card up';
+  } else {
+    levEl.textContent = `${netLev.toFixed(2)}x 放空`; levEl.style.color = '#38bdf8';
+    levSub.textContent = `空頭曝險 ${fmtN(shortVal)} 元`; levCard.className = 'hud-card short';
+  }
+
+  const mr = computeMaintenanceRatio(getCurPrice());
+  const mf = document.getElementById('maintFill'), mv = document.getElementById('maintVal');
+  if (mr !== null) {
+    const callTxt = G.marginCallDays > 0 ? `【追繳中 D${G.marginCallDays}/2】` : '';
+    mv.textContent = `整戶維持率 ${mr.toFixed(1)}% ${callTxt}`;
+    mv.style.color = mr < 140 ? UP : (mr < 155 ? GOLD : '#86efac');
+    mf.style.width = `${Math.max(5, Math.min(100, (mr - 120) / 80 * 100))}%`;
+    mf.className = `maint-fill ${mr < 140 ? 'danger' : (mr < 155 ? 'warn' : '')}`;
+  } else if (G.book.cash) {
+    mv.textContent = '純現股持倉（無追繳風險）'; mv.style.color = '#86efac';
+    mf.style.width = '100%'; mf.className = 'maint-fill';
+  } else {
+    mv.textContent = '無信用部位（安全）'; mv.style.color = '#86efac';
+    mf.style.width = '100%'; mf.className = 'maint-fill';
+  }
+
+  document.getElementById('sltpStatus').textContent = `委託 ${G.pendingOrders.length}｜條件單 ${G.condOrders.length}`;
   document.getElementById('hudCost').textContent = `${fmtN(G.totalFeeTax + G.totalCreditCost)} 元`;
   const elapsed = G.curIdx - G.startIdx;
   document.getElementById('hudDay').textContent = G.isInfinite ? `Day ${elapsed} / ∞` : `Day ${elapsed} / ${G.roundLen}`;
   const blind = document.getElementById('chkBlind').checked && !G.finished;
   document.getElementById('hudDateMask').textContent = blind ? '日期盲測隱藏中' : (alignedStk[G.curIdx] ? alignedStk[G.curIdx].time : '');
-  updateEstCost(); refreshCloseModal();
+
+  renderPendingBox();
+  updateEstCost();
+  refreshCloseModal();
 }
 
 function renderTradeLog() {
@@ -3798,6 +5086,7 @@ document.getElementById('inIdxFile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; if (!f) return;
   try {
     const res = await parseFileToBars(f); rawIdxBars = res.bars; rawIdxName = res.name;
+    idxIsAmount = res.bars.some(b => b.volume >= 1e9);
     document.getElementById('lblIdxFile').className = 'file-lbl ok';
     document.getElementById('lblIdxFile').firstChild.textContent = `📈 大盤：${res.name} (${res.bars.length}日)`;
     if (rawStkBars.length) { alignDatasets(); startNewRound(); }
@@ -3816,13 +5105,19 @@ document.getElementById('inStkFile').addEventListener('change', async (e) => {
 window.addEventListener('keydown', (e) => {
   if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) return;
   if (e.code === 'Space') { e.preventDefault(); stepDays(1); }
-  else if (e.key === 'b' || e.key === 'B') placeOrder('long');
-  else if (e.key === 's' || e.key === 'S') placeOrder('short');
+  else if (e.key === 'b' || e.key === 'B') submitEntryOrder('long');
+  else if (e.key === 's' || e.key === 'S') submitEntryOrder('short');
   else if (e.key === 'c' || e.key === 'C') openCloseModal();
-  else if (e.key === 'Escape') hideCloseModal();
+  else if (e.key === 'l' || e.key === 'L') openRebalModal();
+  else if (e.key === 'Escape') { hideCloseModal(); hideRebalModal(); }
 });
 
-window.addEventListener('DOMContentLoaded', () => { initCharts(); initDragModal(); loadBuiltInData(); });
+window.addEventListener('DOMContentLoaded', () => {
+  initCharts();
+  makeDraggable('closeModal', 'closeModalHead');
+  makeDraggable('rebalModal', 'rebalModalHead');
+  loadBuiltInData();
+});
 </script>
 </body>
 </html>"""
@@ -3845,19 +5140,59 @@ def _df_to_game_bars(df):
     return out
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _load_practice_taiex_df(period="3y"):
+    """補齊大盤 3 年完整成交量：近 8 個月保留證交所官方金額，早期區間以 Yahoo 成交量按重疊中位數比例平滑銜接，消除斷層與歸零問題"""
+    idx_df = load_taiex_daily_verified(period=period).copy()
+    if idx_df.empty:
+        return idx_df, True
+
+    yf_df = load_daily(INDEX_TICKER, period=period).copy()
+    has_twse_amt = bool((idx_df["Volume"] > 0).any())
+
+    if not yf_df.empty and "Volume" in yf_df.columns:
+        yidx = pd.DatetimeIndex(yf_df.index)
+        if yidx.tz is not None:
+            yidx = yidx.tz_convert(TZ).tz_localize(None)
+        yf_df.index = yidx.normalize()
+        yf_df = yf_df[~yf_df.index.duplicated(keep="last")]
+        yf_vol = yf_df["Volume"].reindex(idx_df.index).fillna(0.0).astype(float)
+
+        overlap = (idx_df["Volume"] > 0) & (yf_vol > 0)
+        if overlap.any():
+            scale = float((idx_df.loc[overlap, "Volume"] / yf_vol.loc[overlap]).median())
+        else:
+            scale = 1.0
+
+        missing_mask = (idx_df["Volume"] <= 0) & (yf_vol > 0)
+        if missing_mask.any():
+            idx_df.loc[missing_mask, "Volume"] = yf_vol.loc[missing_mask] * scale
+
+    # 若仍有極少數交易日成交量為 0，以滾動中位數 / 前後值補齊，避免 K 線量能柱消失
+    pos_vol = idx_df["Volume"].where(idx_df["Volume"] > 0)
+    if pos_vol.notna().any():
+        med5 = pos_vol.rolling(5, min_periods=1).median()
+        idx_df["Volume"] = pos_vol.fillna(med5).bfill().ffill().fillna(0.0)
+
+    is_amount = has_twse_amt and float(idx_df["Volume"].max()) >= 1e9
+    return idx_df, is_amount
+
+
 def practice_page():
     with st.container(key="vote_card"):
         with st.spinner("準備大盤與練習標的歷史 K 線…"):
-            idx_df = load_taiex_daily_verified(period="3y")
+            idx_df, idx_is_amt = _load_practice_taiex_df(period="3y")
             stk_df = load_daily(SYM, period="3y")
         init_payload = {
             "idxName": "加權指數 (^TWII)",
             "stkName": f"00631L ({SYM})",
+            "idxIsAmount": idx_is_amt,
             "idx": _df_to_game_bars(idx_df),
             "stk": _df_to_game_bars(stk_df),
         }
         html_out = PRACTICE_GAME_HTML.replace("__INIT_DATA__", json.dumps(init_payload, ensure_ascii=False))
-        components.html(html_out, height=1120, scrolling=True)
+        components.html(html_out, height=1320, scrolling=True)
+
 
 # ───────────────────────── 頂部導覽列與主程式入口 ─────────────────────────
 with st.container(key="nav"):
