@@ -1747,7 +1747,7 @@ def strategy_page():
         with st.container(key="trade_card"):
             st.markdown(f"<div class='fl-h'>最近 10 筆模擬交易<small>共 {len(s['trades'])} 筆</small></div>", unsafe_allow_html=True)
             st.dataframe(pd.DataFrame(s["trades"][-10:][::-1]), hide_index=True, use_container_width=True)
----匯率
+#---匯率
 
 def fx_page():
     daily = load_daily(FX_TICKER)
