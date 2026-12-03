@@ -1748,17 +1748,114 @@ def strategy_page():
             st.markdown(f"<div class='fl-h'>最近 10 筆模擬交易<small>共累積 {len(s['trades'])} 筆</small></div>", unsafe_allow_html=True)
             st.dataframe(pd.DataFrame(s["trades"][-10:][::-1]), hide_index=True, use_container_width=True)
 # ─────────────────────────版面三 匯率 ─────────────────────────
+import pandas as pd
+
+
+def align_intraday_window(
+    df: pd.DataFrame,
+    step_sec: int = 300,
+    start_hr: int = 9,
+    start_min: int = 0,
+    dur_min: int = 270,
+    tz: str = "Asia/Taipei",
+) -> pd.DataFrame:
+    """
+    將分時資料對齊至指定時間窗（盤中 09:00~13:30 共 270 分鐘；盤後 13:35~23:55 共 620 分鐘），
+    僅於已發生時間格點內前向填補，避免缺漏斷點或未來時間虛構數值。
+    """
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    out = df.copy()
+
+    if isinstance(out.index, pd.DatetimeIndex):
+        ts = out.index
+    else:
+        time_col = next(
+            (c for c in ["datetime", "timestamp", "time", "date"] if c in out.columns),
+            None,
+        )
+        if time_col is None:
+            return out
+        ts = pd.to_datetime(out[time_col], errors="coerce")
+        out = out.drop(columns=[time_col])
+
+    if ts.tzinfo is None:
+        ts = ts.tz_localize(tz)
+    else:
+        ts = ts.tz_convert(tz)
+
+    out.index = ts
+    out = out[~out.index.isna()].sort_index()
+    if out.empty:
+        return pd.DataFrame()
+
+    anchor_day = out.index[-1].normalize()
+    start_dt = anchor_day + pd.Timedelta(hours=start_hr, minutes=start_min)
+    end_dt = start_dt + pd.Timedelta(minutes=dur_min)
+
+    window_df = out[(out.index >= start_dt) & (out.index <= end_dt)]
+    if window_df.empty:
+        return pd.DataFrame()
+
+    full_grid = pd.date_range(
+        start=start_dt,
+        end=end_dt,
+        freq=f"{step_sec}s",
+        tz=tz,
+    )
+
+    window_df = window_df[~window_df.index.duplicated(keep="last")]
+    aligned = window_df.reindex(full_grid)
+
+    now_ts = pd.Timestamp.now(tz=tz)
+    valid_mask = aligned.index <= min(window_df.index[-1], now_ts)
+
+    price_cols = [
+        c for c in ["close", "price", "value", "open", "high", "low"] if c in aligned.columns
+    ]
+    if price_cols:
+        aligned.loc[valid_mask, price_cols] = aligned.loc[valid_mask, price_cols].ffill()
+        first_valid_col = "close" if "close" in price_cols else price_cols[0]
+        aligned.loc[valid_mask, price_cols] = aligned.loc[valid_mask, price_cols].bfill(limit=2)
+        aligned = aligned.dropna(subset=[first_valid_col])
+
+    aligned.index.name = "datetime"
+    return aligned
+
+
+# ─────────────────────────版面三 匯率 ─────────────────────────
 def fx_page():
     daily = load_daily(FX_TICKER)
+
     with st.container(key="chart_card_fx"):
         l, r = st.columns([5, 2], vertical_alignment="center")
-        l.markdown(f"<div class='ttl'>美元兌新台幣<span>USD/TWD ({FX_TICKER})</span></div>", unsafe_allow_html=True)
+        l.markdown(
+            f"<div class='ttl'>美元兌新台幣<span>USD/TWD ({FX_TICKER})</span></div>",
+            unsafe_allow_html=True,
+        )
         with r:
-            tf = pick("週期", ["分時圖", "日線圖"], "tf_fx")
-        if tf == "分時圖":
-            d = load_fx_intraday()
+            tf = pick("週期", ["盤中", "盤後", "日線"], "tf_fx")
+
+        if tf in ("盤中", "盤後"):
+            raw_intraday = load_fx_intraday()
+            if tf == "盤中":
+                start_hr, start_min, dur_min, grid_sec = 9, 0, 270, 3600
+            else:
+                # 13:35 到 23:55 共 620 分鐘，每 2 小時一格刻度
+                start_hr, start_min, dur_min, grid_sec = 13, 35, 620, 7200
+
+            d = align_intraday_window(
+                raw_intraday,
+                step_sec=300,
+                start_hr=start_hr,
+                start_min=start_min,
+                dur_min=dur_min,
+                tz="Asia/Taipei",
+            )
+
             if d.empty or daily.empty:
-                st.warning("目前抓不到匯率分時資料，請切換至日線圖或稍後再試。")
+                st.warning(f"目前抓不到「{tf}」時段的匯率分時資料，請切換至其他時段或稍後再試。")
             else:
                 components.html(
                     intraday_html(
@@ -1769,9 +1866,9 @@ def fx_page():
                         floor=0.05,
                         dec=2,
                         mm=0.01,
-                        start_hr=0,
-                        dur_min=1435,
-                        grid_sec=7200,
+                        start_hr=start_hr,
+                        dur_min=dur_min,
+                        grid_sec=grid_sec,
                     ),
                     height=400,
                 )
@@ -1788,7 +1885,6 @@ def fx_page():
             components.html(fx_oi_html(fx_days), height=165, scrolling=False)
         else:
             st.warning("目前無法取得期交所外資台指期未平倉資料。")
-
 # ───────────────────────── 頁面四：晨會與一鍵問問 AI ─────────────────────────
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_taifex_oi_and_pcr_for_date(ymd):
