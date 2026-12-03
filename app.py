@@ -335,7 +335,7 @@ def fmt_tw_amount(val, signed=False):
     return f"{sign}{int(round(av / 1e8)):,d}億"
 
 @st.cache_data(ttl=300, show_spinner=False)
-def load_daily(sym, period="3y"):
+def load_daily(sym, period="max"):
     return _clean(yf.download(sym, period=period, interval="1d", auto_adjust=False, progress=False))
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -390,7 +390,7 @@ def _fetch_twse_fmtqik_month(ym_first_day):
     return out
 
 @st.cache_data(ttl=300, show_spinner=False)
-def load_taiex_daily_verified(period="3y"):
+def load_taiex_daily_verified(period="max"):
     """載入加權指數日線，以證交所 MI_5MINS_HIST 校準開高低收，並以 FMTQIK 寫入每日成交金額（元）"""
     df = load_daily(INDEX_TICKER, period=period).copy()
     if df.empty:
@@ -1051,13 +1051,14 @@ DAILY_JS = (
     'chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
     'const cs=chart.addCandlestickSeries({upColor:UP,downColor:DN,borderUpColor:UP,borderDownColor:DN,wickUpColor:UP,wickDownColor:DN});'
     'cs.setData(D.k);cs.priceScale().applyOptions({scaleMargins:{top:.1,bottom:.22}});'
+    'if(D.mk&&D.mk.length){cs.setMarkers(D.mk);}'
     'const vs=chart.addHistogramSeries({priceFormat:{type:"volume"},priceScaleId:"v",lastValueVisible:false,priceLineVisible:false});'
     'vs.setData(D.k.map((b,i)=>{const p=i?D.k[i-1].close:b.open;return{time:b.time,value:D.v[i],color:b.close>=p?"rgba(255,77,90,.55)":"rgba(34,197,94,.55)"}}));'
     'chart.priceScale("v").applyOptions({scaleMargins:{top:.82,bottom:0}});'
     'const C={5:"#fbbf24",10:"#60a5fa",20:"#c084fc",60:"#34d399",240:"#f472b6"};'
     'for(const p in C){const s=chart.addLineSeries({color:C[p],lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});'
     's.setData(D.k.map((b,i)=>({time:b.time,value:D.m[p][i]})).filter(x=>x.value!=null))}'
-    'chart.timeScale().setVisibleLogicalRange({from:n-35,to:n+2});'
+    'chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-90),to:n+2});'
     'const idx={};D.k.forEach((b,i)=>idx[b.time]=i);'
     'function show(t){const i=(t in idx)?idx[t]:n-1,b=D.k[i],p=i?D.k[i-1].close:b.open,ch=b.close-p,pc=ch/p*100,c=ch>=0?UP:DN,s=ch>=0?"+":"";'
     'const vStr=D.isAmt?("成交金額 "+fmtAmt(D.v[i])):("量 "+big(D.v[i]));'
@@ -1071,7 +1072,7 @@ DAILY_LINE_JS = (
     'const ls=chart.addAreaSeries({lineColor:"#60a5fa",topColor:"rgba(96,165,250,.28)",bottomColor:"rgba(96,165,250,.02)",lineWidth:2,priceLineVisible:true,lastValueVisible:true});'
     'ls.setData(D.k.map(b=>({time:b.time,value:b.close})));'
     'ls.priceScale().applyOptions({scaleMargins:{top:.12,bottom:.12}});'
-    'chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-60),to:n+2});'
+    'chart.timeScale().setVisibleLogicalRange({from:Math.max(0,n-120),to:n+2});'
     'const idx={};D.k.forEach((b,i)=>idx[b.time]=i);'
     'function show(t){const i=(t in idx)?idx[t]:n-1,b=D.k[i],p=i?D.k[i-1].close:b.open,ch=b.close-p,pc=p?ch/p*100:0,c=ch>=0?UP:DN,s=ch>=0?"+":"";'
     'lg.innerHTML=`<b style="color:#fff">${b.time.replace(/-/g,"/")}</b> 收盤 <b style="color:${c}">${f2(b.close)}</b> <span style="color:${c}">${s}${f2(ch)} (${s}${pc.toFixed(2)}%)</span> ｜ 高 ${f2(b.high)} 低 ${f2(b.low)}`}'
@@ -1103,6 +1104,28 @@ INTRA_JS = (
     'chart.subscribeCrosshairMove(q=>show(tkey(q.time)));show();</script>'
 )
 
+def daily_html(df, h=390, n=600, is_amount=False, markers=None):
+    d = df.copy()
+    if "Volume" not in d:
+        d["Volume"] = 0
+    for p in (5, 10, 20, 60, 240):
+        d[f"MA{p}"] = d.Close.rolling(p).mean()
+    d = d.tail(n)
+    shown_dates = {i.strftime("%Y-%m-%d") for i in d.index}
+    mk_list = [m for m in (markers or []) if m.get("time") in shown_dates]
+    k = [dict(time=i.strftime("%Y-%m-%d"), open=round(float(r.Open), 2), high=round(float(r.High), 2),
+              low=round(float(r.Low), 2), close=round(float(r.Close), 2)) for i, r in d.iterrows()]
+    m = {p: [None if pd.isna(x) else round(float(x), 2) for x in d[f"MA{p}"]] for p in (5, 10, 20, 60, 240)}
+    data = dict(k=k, v=[float(x) if pd.notna(x) else 0.0 for x in d.Volume], m=m, isAmt=is_amount, mk=mk_list)
+    return (BASE + DAILY_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
+
+def daily_line_html(df, h=390, n=600):
+    d = df.copy().tail(n)
+    k = [dict(time=i.strftime("%Y-%m-%d"), open=round(float(r.Open), 3), high=round(float(r.High), 3),
+              low=round(float(r.Low), 3), close=round(float(r.Close), 3)) for i, r in d.iterrows()]
+    data = dict(k=k)
+    return (BASE + DAILY_LINE_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
+
 def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, dur_min=270, grid_sec=1800):
     off = 8 * 3600
     d_clean = d.dropna(subset=["Close"]).sort_index()
@@ -1115,35 +1138,6 @@ def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, du
         seen.add(ts)
         pts.append([ts, round(float(c) - float(prev), 4), round(float(c), 2)])
     data = dict(pts=pts, prev=float(prev))
-    js = INTRA_JS.replace("__FLOOR__", str(floor)).replace("__DEC__", str(dec)).replace("__MM__", str(mm))
-    return (BASE + js).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
-
-def daily_html(df, h=390, n=130, is_amount=False):
-    d = df.copy()
-    if "Volume" not in d:
-        d["Volume"] = 0
-    for p in (5, 10, 20, 60, 240):
-        d[f"MA{p}"] = d.Close.rolling(p).mean()
-    d = d.tail(n)
-    k = [dict(time=i.strftime("%Y-%m-%d"), open=round(float(r.Open), 2), high=round(float(r.High), 2),
-              low=round(float(r.Low), 2), close=round(float(r.Close), 2)) for i, r in d.iterrows()]
-    m = {p: [None if pd.isna(x) else round(float(x), 2) for x in d[f"MA{p}"]] for p in (5, 10, 20, 60, 240)}
-    data = dict(k=k, v=[float(x) if pd.notna(x) else 0.0 for x in d.Volume], m=m, isAmt=is_amount)
-    return (BASE + DAILY_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
-
-def daily_line_html(df, h=390, n=180):
-    d = df.copy().tail(n)
-    k = [dict(time=i.strftime("%Y-%m-%d"), open=round(float(r.Open), 3), high=round(float(r.High), 3),
-              low=round(float(r.Low), 3), close=round(float(r.Close), 3)) for i, r in d.iterrows()]
-    data = dict(k=k)
-    return (BASE + DAILY_LINE_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
-
-def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, dur_min=270, grid_sec=1800):
-    off = 8 * 3600
-    base = int(d.index[-1].normalize().timestamp()) + off
-    pts = [[int(t.timestamp()) + off, round(float(c) - prev, 4), round(float(c), 2)] for t, c in d.Close.items()]
-    allt = [base + start_hr * 3600 + k * step for k in range(dur_min * 60 // step + 1)]
-    data = dict(pts=pts, prev=float(prev), all=allt, grid=[t for t in allt if (t - base) % grid_sec == 0])
     js = INTRA_JS.replace("__FLOOR__", str(floor)).replace("__DEC__", str(dec)).replace("__MM__", str(mm))
     return (BASE + js).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
 
@@ -1400,7 +1394,7 @@ def fx_oi_html(fx_days):
     return FL_HEAD + header_block + rows + js_str
 
 def market_page():
-    daily = load_taiex_daily_verified()
+    daily = load_taiex_daily_verified(period="max")
     with st.container(key="chart_card"):
         l, r = st.columns([5, 2], vertical_alignment="center")
         l.markdown(f"<div class='ttl'>加權指數<span>{INDEX_TICKER}</span></div>", unsafe_allow_html=True)
@@ -1415,7 +1409,7 @@ def market_page():
         elif daily.empty:
             st.warning("日線資料載入失敗。")
         else:
-            components.html(daily_html(daily, h=390, is_amount=True), height=400)
+            components.html(daily_html(daily, h=390, n=600, is_amount=True), height=400)
 
     st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
     with st.container(key="flow_card"):
@@ -1429,9 +1423,9 @@ def market_page():
 # ───────────────────────── 頁面二：策略 (大盤 SMA240 / EMA5 / EMA10 → 00631L) ─────────────────────────
 @st.cache_data(ttl=300, show_spinner=False)
 def strategy_data():
-    """載入並對齊 00631L 日線、00631L 5分K 與 大盤(^TWII) 官方校準日線"""
-    df = load_daily(SYM, "3y").copy()
-    idx_df = load_taiex_daily_verified("3y").copy()
+    """載入並對齊 00631L 日線、00631L 5分K 與 大盤(^TWII) 官方校準日線（盡量往前抓 max）"""
+    df = load_daily(SYM, "max").copy()
+    idx_df = load_taiex_daily_verified("max").copy()
     df5 = load_5m_all(SYM)
 
     if not df.empty:
@@ -1511,14 +1505,14 @@ def simulate_user_strategy(df, idx_df, params):
     highs  = d_etf["High"].astype(float).values
     closes = d_etf["Close"].astype(float).values
 
-    pos = 0               # 1(多), -1(空), 0(空手)
+    pos = 0
     ep = 0.0
     ei = 0
     ent_label = ""
-    last_side = 0         # 上筆平倉方向: 1(多), -1(空), 0(無)
-    last_loss = False     # 上筆平倉是否虧損
-    cooldown_left = 0     # 剩餘冷卻交易日
-    wait_for_bull = False # 空單停損後的空手狀態，待翻多
+    last_side = 0
+    last_loss = False
+    cooldown_left = 0
+    wait_for_bull = False
     trades = []
 
     def _close(i, xp, lbl):
@@ -1571,7 +1565,6 @@ def simulate_user_strategy(df, idx_df, params):
         o = opens[i]
         h = highs[i]
 
-        # 1. 空單持有中：遇金叉或站上年線且多頭 -> 回補並視情況翻多
         if pos < 0:
             if gold_cross or (above_year and bull_ma):
                 this_loss = o >= ep
@@ -1586,7 +1579,6 @@ def simulate_user_strategy(df, idx_df, params):
                         _buy(i, o, "金叉翻多")
                         wait_for_bull = False
 
-        # 2. 多單持有中：破年線且死叉 -> 出場 / 反手放空
         elif pos > 0:
             if below_year and (death_cross or bear_ma):
                 this_loss = o <= ep
@@ -1602,7 +1594,6 @@ def simulate_user_strategy(df, idx_df, params):
                         _close(i, o, "破年線+死叉出場")
                         wait_for_bull = True
 
-        # 3. 空手狀態：金叉直接進場（年線上多頭也進場）
         if pos == 0:
             if gold_cross or (above_year and bull_ma and not wait_for_bull):
                 _buy(i, o, "EMA金叉進場" if gold_cross else "年線上多頭進場")
@@ -1613,7 +1604,6 @@ def simulate_user_strategy(df, idx_df, params):
             elif allow_short and below_year and death_cross and not wait_for_bull:
                 _short(i, o, "破年線+死叉放空")
 
-        # 4. 盤中檢查空單固定停損
         if pos < 0 and sl_pct > 0:
             stop_p = ep * (1.0 + sl_pct / 100.0)
             if h >= stop_p:
@@ -1727,6 +1717,34 @@ def strategy_page():
                 k[1].metric("空單盤中停損價", f"{sl_px:,.2f}" if sl_px else "未啟用", f"+{short_sl_pct:g}% 觸價停損" if sl_px else "", delta_color="off")
             k[2].metric("訊號出場條件", "破年線 + 死叉" if is_long else f"{cross_ma_type}{len_fast} > {cross_ma_type}{len_slow} 金叉", "次日開盤執行", delta_color="off")
 
+        strat_markers = []
+        for t in s["trades"]:
+            is_long = "多" in str(t.get("方向", ""))
+            strat_markers.append({
+                "time": str(t["進場日"]),
+                "position": "belowBar" if is_long else "aboveBar",
+                "color": UP if is_long else "#38bdf8",
+                "shape": "arrowUp" if is_long else "arrowDown",
+                "text": f"{'多' if is_long else '空'} @{t['進場價']}",
+            })
+            strat_markers.append({
+                "time": str(t["出場日"]),
+                "position": "aboveBar" if is_long else "belowBar",
+                "color": "#FFC83D",
+                "shape": "circle",
+                "text": f"平 {t['報酬率']}",
+            })
+        if s.get("pos") and s.get("since"):
+            is_long = s["pos"] > 0
+            strat_markers.append({
+                "time": str(s["since"]),
+                "position": "belowBar" if is_long else "aboveBar",
+                "color": UP if is_long else "#38bdf8",
+                "shape": "arrowUp" if is_long else "arrowDown",
+                "text": f"持{'多' if is_long else '空'} @{s['ep']:.2f}",
+            })
+        strat_markers.sort(key=lambda x: x["time"])
+
     st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
     with st.container(key="chart_card_s"):
         l, r = st.columns([5, 2], vertical_alignment="center")
@@ -1740,14 +1758,15 @@ def strategy_page():
             else:
                 components.html(intraday_html(d, prev_close(df, d), h=390, step=300, floor=0.5, dec=2, mm=0.01), height=400)
         else:
-            components.html(daily_html(df, h=390, is_amount=False), height=400)
+            components.html(daily_html(df, h=390, n=600, is_amount=False, markers=strat_markers), height=400)
 
     if s["trades"]:
         st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
         with st.container(key="trade_card"):
             st.markdown(f"<div class='fl-h'>最近 10 筆模擬交易<small>共累積 {len(s['trades'])} 筆</small></div>", unsafe_allow_html=True)
             st.dataframe(pd.DataFrame(s["trades"][-10:][::-1]), hide_index=True, use_container_width=True)
-# ─────────────────────────版面三 匯率 ─────────────────────────
+
+# ───────────────────────── 頁面三：匯率 (USD/TWD & 外資期貨空單) ─────────────────────────
 import pandas as pd
 
 
@@ -1885,6 +1904,8 @@ def fx_page():
             components.html(fx_oi_html(fx_days), height=165, scrolling=False)
         else:
             st.warning("目前無法取得期交所外資台指期未平倉資料。")
+
+
 # ───────────────────────── 頁面四：晨會與一鍵問問 AI ─────────────────────────
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_taifex_oi_and_pcr_for_date(ymd):
@@ -2223,12 +2244,6 @@ def _match_tw50_company(title_txt):
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
-    """
-    自動鎖定「上一次晨會 08:30 ～ 本次晨會 08:30」區間：
-    1. 無關鍵字財經頭條通道（鉅亨頭條 + Google News 台灣/美國財經頭條）-> 捕捉未知黑天鵝
-    2. 專屬政策救市／美股宏觀通道 -> 防泛稱詞稀釋
-    3. 跨媒體共識度加權（多媒體同報事件自動躍升至前排）
-    """
     start_dt = datetime.fromisoformat(start_iso)
     end_dt = datetime.fromisoformat(end_iso)
     after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
@@ -2240,7 +2255,6 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
     seen_titles = set()
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    # 1. 鉅亨網 API（保留 general_mkt 頭條，不再丟棄未知題材）
     for cat in ("headline", "tw_stock", "us_stock"):
         try:
             r_cn = requests.get(
@@ -2261,7 +2275,6 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
                     if not pub_dt or not (start_dt <= pub_dt <= end_dt):
                         continue
                     cid, cname, cw = _assign_topic_cluster(title)
-                    # 僅在 tw_stock 分類過濾無關雜訊，headline/us_stock 全保留以捕捉黑天鵝
                     if cat == "tw_stock" and cid == "general_mkt":
                         continue
                     url = f"https://news.cnyes.com/news/id/{nid}"
@@ -2318,10 +2331,8 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
 
     zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
     tasks = [
-        # 無關鍵字限制：台灣財經頭條 & 美國財經頭條（專門捕捉未知黑天鵝事件）
         ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", "財經頭條", "tw_biz", False, 20),
         ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "US Business", "us_biz", False, 12),
-        # 專屬高優先政策救市 & 美股宏觀通道
         (f"https://news.google.com/rss/search?q={urllib.parse.quote(f'({zh_sites}) (維持率 OR 限空令 OR 禁空令 OR 國安基金 OR 金管會 OR 證交所 OR 斷頭) after:{after_str} before:{before_str}')}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
         (f"https://news.google.com/rss/search?q={urllib.parse.quote(f'({zh_sites}) (費半 OR 台積電ADR OR 輝達 OR VIX OR 聯準會 OR 升息 OR 降息) after:{after_str} before:{before_str}')}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
     ]
@@ -2342,7 +2353,6 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
                     seen_titles.add(item["title"])
                     raw_candidates.append(item)
 
-    # 2. 跨媒體共識度偵測（核心：捕捉無歷史關鍵字的突發黑天鵝）
     for i, c1 in enumerate(raw_candidates):
         sources_set = {c1["source"]}
         for j, c2 in enumerate(raw_candidates):
@@ -2352,7 +2362,6 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
         if c1["consensus"] >= 2:
             c1["score"] += (c1["consensus"] - 1) * 18.0
 
-    # 3. 排序＋相似事件去重＋主題上限控管
     raw_candidates.sort(key=lambda x: x["score"], reverse=True)
     selected = []
     cluster_counts = {}
@@ -2381,7 +2390,6 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
 
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_tw50_ir_news(start_iso, end_iso, max_count=8):
-    """擷取區間內 0050 成分股法說會相關新聞"""
     start_dt = datetime.fromisoformat(start_iso)
     end_dt = datetime.fromisoformat(end_iso)
     after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
@@ -2393,7 +2401,6 @@ def fetch_tw50_ir_news(start_iso, end_iso, max_count=8):
     candidates = []
     seen_titles = set()
 
-    # 1. 鉅亨網台股區間內篩選含「法說」且屬 0050 成分股的新聞
     for cat in ("tw_stock", "headline"):
         try:
             r_cn = requests.get(
@@ -2424,7 +2431,6 @@ def fetch_tw50_ir_news(start_iso, end_iso, max_count=8):
         except Exception:
             continue
 
-    # 2. Google News RSS 中文白名單專搜「法說會 / 法說」
     zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
     q = f"({zh_sites}) (法說會 OR 法說) after:{after_str} before:{before_str}"
     rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=zh-TW&gl=TW"
@@ -2457,7 +2463,6 @@ def fetch_tw50_ir_news(start_iso, end_iso, max_count=8):
     except Exception:
         pass
 
-    # 依時間新到舊排序，每家公司最多保留 1 則最具代表性新聞
     candidates.sort(key=lambda x: x["pub_ts"], reverse=True)
     selected, used_codes = [], set()
     for c in candidates:
@@ -2919,12 +2924,6 @@ def briefing_page():
                 )
 
 
-
-
-
-
-
-
 # ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
 PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -3005,7 +3004,6 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   }
   .chart-el { width: 100%; height: 370px; }
 
-  /* 價格範圍 & 風報比 (R:R) 互動繪圖覆蓋層 */
   .draw-layer {
     position: absolute; left: 0; top: 0; width: 100%; height: 100%;
     pointer-events: none; z-index: 8; overflow: hidden;
@@ -3129,7 +3127,6 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   tr.has-cond-only td:first-child { border-left: 3px solid #a78bfa; }
   tr.has-cond-only { background: rgba(167, 139, 250, 0.05); }
 
-  /* 每日淨值表操作分類膠囊列 */
   .op-line {
     padding: 2px 6px; margin-bottom: 3px; border-radius: 5px; font-size: .75rem; line-height: 1.45;
     border-left: 3px solid #64748b; background: rgba(255,255,255,.035);
@@ -3226,10 +3223,8 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- 結算全方位績效分析 ＋ 互動式資產曲線 ＋ 每日淨值與條件單／操作明細表 -->
 <div class="result-banner" id="resultBanner"></div>
 
-<!-- 上方狀態列 -->
 <div class="hud-grid" style="margin-bottom:12px;">
   <div class="hud-card" id="hudEqCard">
     <div class="hud-lbl">總權益 (Net Equity)</div>
@@ -3263,7 +3258,6 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- 雙 K 線圖表：整合「價格範圍」與「多/空風報比 (R:R) 測量工具」 -->
 <div class="charts-grid">
   <div class="chart-box" id="idxChartBox">
     <div class="chart-head">
@@ -3308,7 +3302,6 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 </div>
 
 <div class="cockpit">
-  <!-- 左側：真實盤後下單控制台 + 目標槓桿快調試算 -->
   <div class="cp-box">
     <div class="cp-title">
       <span>🎯 盤後委託下單控制台（次日搓合成交）</span>
@@ -3391,7 +3384,6 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- 右側：時間推進、整戶維持率與操作日誌 -->
   <div class="cp-box">
     <div class="cp-title">
       <span>⏱ 時間推進與信用風控</span>
@@ -3429,7 +3421,6 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- 專業可移動平倉 / 條件單 / 現金還融資 / 調槓桿浮動視窗 -->
 <div class="float-win" id="closeModal">
   <div class="fw-head" id="closeModalHead">
     <span style="font-weight:900;color:var(--gold);font-size:.9rem;">⚡ 分帳平倉、智慧條件單 &amp; 調槓桿（可拖曳）</span>
@@ -3540,7 +3531,6 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- 目標槓桿自動調倉試算與確認視窗 -->
 <div class="float-win" id="rebalModal" style="width:540px;top:64px;left:calc(50% - 270px);z-index:10010;">
   <div class="fw-head" id="rebalModalHead">
     <span style="font-weight:900;color:var(--gold);font-size:.92rem;">⚖️ 目標槓桿自動試算與調倉確認（可拖曳）</span>
@@ -3611,7 +3601,6 @@ let idxMaSer = {}, stkMaSer = {}, priceLines = [], autoTimer = null, ordIdSeq = 
 let eqChart = null, navTableFilter = 'all';
 let fwSelectedBucket = 'margin', currentRebalPlan = null;
 
-// 價格範圍 & 多/空風報比 (R:R) 繪圖狀態
 const D = {
   tool: null,
   draft: null,
@@ -3670,7 +3659,6 @@ function settleMarginAccrual(m, curDate) {
   m.lastIntDate = curDate;
 }
 
-// ───────────────────────── 價格範圍 & 多/空風報比 (R:R) 繪圖引擎 ─────────────────────────
 function getChartHandles(key) {
   return key === 'idx'
     ? { chart: idxChart, cs: idxCs, elId: 'idxChartEl', layerId: 'idxDrawLayer', capId: 'idxDrawCapture', hintId: 'idxDrawHint' }
@@ -3984,7 +3972,6 @@ function initDrawingInteractions() {
   window.addEventListener('mouseup', () => { D.drag = null; });
 }
 
-// ---------- 每日淨值快照與全操作（含條件單／委託單）整合紀錄 ----------
 function ensureTodayNavSnapshot() {
   const bar = getCurBar();
   if (!bar) return null;
@@ -4006,9 +3993,7 @@ function ensureTodayNavSnapshot() {
     snap = {
       idx: G.curIdx, dayNum: G.curIdx - G.startIdx, dayTag: `D+${G.curIdx - G.startIdx}`,
       date: bar.time, close: bar.close, equity, bhEquity, dailyRet, cumRet, dd, netLev,
-      ops: [],      // [{ html, cat: 'buy'|'short'|'close'|'cond'|'order'|'warn' }]
-      opCats: [],
-      endConds: []  // 當日收盤生效中的條件單摘要
+      ops: [], opCats: [], endConds: []
     };
     G.navHistory.push(snap);
   } else {
@@ -4135,7 +4120,6 @@ function loadBuiltInData() {
   startNewRound();
 }
 
-// ---------- 圖表初始化（具名獨立量能軸 'vol'） ----------
 function makeSingleChart(containerId) {
   const el = document.getElementById(containerId);
   const ch = LightweightCharts.createChart(el, {
@@ -4340,7 +4324,6 @@ function startNewRound() {
   renderTradeLog();
 }
 
-// ---------- 下單模式、價格與預估槓桿計算 ----------
 function setTradeMode(m) {
   G.mode = m;
   ['modeCash','modeMargin','modeShort'].forEach(id => document.getElementById(id).classList.remove('active'));
@@ -4405,7 +4388,6 @@ function updateEstCost() {
   if (D.items.stk.some(x => x.type === 'rr')) redrawDrawings('stk');
 }
 
-// ---------- 目標槓桿自動試算與確認機制 ----------
 function openRebalModal(presetLev = null) {
   if (!G.active || G.finished) return;
   const { netLev } = computePortfolioTotals();
@@ -4570,7 +4552,6 @@ function confirmRebalance() {
   hideRebalModal(); renderBothCharts(0, false); refreshHUD();
 }
 
-// ---------- 一般盤後委託（同步寫入淨值操作表） ----------
 function submitEntryOrder(dir) {
   if (!G.active || G.finished) return;
   const bucket = dir === 'short' ? 'short' : (G.mode === 'margin' ? 'margin' : 'cash');
@@ -4607,7 +4588,6 @@ function cancelPendingOrder(id) {
   renderBothCharts(0, false); refreshHUD();
 }
 
-// ---------- 核心成交引擎 ----------
 function executeFillOpen(bucket, qty, execPx, bar, labelTag) {
   const amt = execPx * qty * 1000, fee = calcFee(amt);
   let loan = 0, ownCap = 0, entryTax = 0, bFee = 0, cashNeed = 0;
@@ -4711,7 +4691,6 @@ function executeFillClose(bucket, closeQty, execPx, bar, reason) {
   return true;
 }
 
-// ---------- 分帳平倉、條件單、現金還融資視窗 ----------
 function pickDefaultBucket() {
   if (G.book[fwSelectedBucket]) return fwSelectedBucket;
   for (const k of ['margin', 'cash', 'short']) if (G.book[k]) { fwSelectedBucket = k; return k; }
@@ -4936,7 +4915,6 @@ function makeDraggable(winId, headId) {
   window.addEventListener('mouseup', () => { drag = false; });
 }
 
-// ---------- 整戶維持率與權益計算 ----------
 function computeMaintenanceRatio(price) {
   const m = G.book.margin, s = G.book.short;
   if (!m && !s) return null;
@@ -4970,7 +4948,6 @@ function computePortfolioTotals() {
   return { equity, unPnl, totalOwnCap, longVal, shortVal, netVal, grossVal, netLev: equity > 0 ? netVal / equity : 0, grossLev: equity > 0 ? grossVal / equity : 0 };
 }
 
-// ---------- 時間推進 ----------
 function stepDays(n) {
   if (!G.active || G.finished) return;
   let moved = 0;
@@ -4983,7 +4960,6 @@ function stepDays(n) {
     }
     if (!G.isInfinite && G.curIdx >= G.endIdx) { finishRound(); return; }
 
-    // 推進前鎖定昨日收盤有效條件單狀態
     syncTodayCondSnapshot();
 
     const prevClose = alignedStk[G.curIdx].close;
@@ -5128,7 +5104,6 @@ function toggleAutoPlay() {
   autoTimer = setInterval(() => { if (!G.active || G.finished) { stopAuto(); return; } stepDays(1); }, 550);
 }
 
-// ---------- 結算全方位績效分析 ＋ 互動式淨值曲線 ＋ 每日淨值與條件單明細表 ----------
 function _opRowClass(cat) {
   if (cat === 'buy' || cat === 'short' || cat === 'close') return 'cat-fill';
   if (cat === 'cond') return 'cat-cond';
@@ -5216,7 +5191,6 @@ function renderEquityCurveChart() {
   bhSer.setData(G.navHistory.map(r => ({ time: r.date, value: Math.round(r.bhEquity) })));
   eqSer.createPriceLine({ price: G.initCap, color: 'rgba(255,200,61,.45)', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '初始本金' });
 
-  // 同時將成交操作與「條件單／掛單異動」標記融入淨值曲線
   const eqMarkers = [];
   for (const r of G.navHistory) {
     if (!r.ops.length) continue;
@@ -5521,8 +5495,7 @@ def _df_to_game_bars(df):
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _load_practice_taiex_df(period="3y"):
-    """補齊大盤 3 年完整成交量：近 8 個月保留證交所官方金額，早期區間以 Yahoo 成交量按重疊中位數比例平滑銜接，消除斷層與歸零問題"""
+def _load_practice_taiex_df(period="max"):
     idx_df = load_taiex_daily_verified(period=period).copy()
     if idx_df.empty:
         return idx_df, True
@@ -5560,8 +5533,8 @@ def _load_practice_taiex_df(period="3y"):
 def practice_page():
     with st.container(key="vote_card"):
         with st.spinner("準備大盤與練習標的歷史 K 線…"):
-            idx_df, idx_is_amt = _load_practice_taiex_df(period="3y")
-            stk_df = load_daily(SYM, period="3y")
+            idx_df, idx_is_amt = _load_practice_taiex_df(period="max")
+            stk_df = load_daily(SYM, period="max")
         init_payload = {
             "idxName": "加權指數 (^TWII)",
             "stkName": f"00631L ({SYM})",
