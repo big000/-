@@ -759,7 +759,7 @@ def _last_15_flows_cached(time_slot_key):
             item["融資幅度"] = fm.get("margin_chg_pct", 0.0)
             item["融資餘額"] = fm["margin_yi"]
             item["維持率"] = None
-            item["融券"] = fm.get("short_chg_lots", 0)
+            item["融券"] = fm.get("short_lots", 0)
             item["融券餘額"] = fm.get("short_lots")
         else:
             item["融資"] = 0.0
@@ -1421,10 +1421,9 @@ def market_page():
             st.warning("目前無法取得證交所三大法人與融資融券資料。")
 
 # ───────────────────────── 頁面二：策略 (大盤 SMA240 / EMA5 / EMA10 → 00631L) ─────────────────────────
-# ───────────────────────── 頁面二：策略 (大盤 SMA240 / EMA5 / EMA10 → 00631L) ─────────────────────────
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def strategy_data():
-    """載入並對齊 00631L 日線、00631L 5分K 與 大盤(^TWII) 官方校準日線"""
+    """載入並對齊 00631L 日線、00631L 5分K 與 大盤(^TWII) 官方校準日線（盡量往前抓 max）"""
     df = load_daily(SYM, "max").copy()
     idx_df = load_taiex_daily_verified("max").copy()
     df5 = load_5m_all(SYM)
@@ -1436,21 +1435,32 @@ def strategy_data():
         df.index = i_etf.normalize()
         df = df[~df.index.duplicated(keep="last")].sort_index()
 
-    if not df5.empty and not df.empty:
-        last_idx = df.index[-1]
-        g = df5[df5.index.date == last_idx.date()]
-        if not g.empty:
-            df.loc[last_idx, "High"] = max(df.loc[last_idx, "Open"], df.loc[last_idx, "Close"], g["High"].max())
-            df.loc[last_idx, "Low"] = min(df.loc[last_idx, "Open"], df.loc[last_idx, "Close"], g["Low"].min())
-            df.loc[last_idx, "Close"] = g["Close"].iloc[-1]
-            df.loc[last_idx, "Volume"] = max(df.loc[last_idx, "Volume"], g["Volume"].sum())
-
     if not idx_df.empty:
         i_tw = pd.DatetimeIndex(idx_df.index)
         if i_tw.tz is not None:
             i_tw = i_tw.tz_convert(TZ).tz_localize(None)
         idx_df.index = i_tw.normalize()
         idx_df = idx_df[~idx_df.index.duplicated(keep="last")].sort_index()
+
+    if not idx_df.empty and not df.empty and idx_df.index[-1] > df.index[-1]:
+        df_recent = _clean(yf.download(SYM, period="10d", interval="1d", auto_adjust=False, progress=False))
+        if not df_recent.empty:
+            ir = pd.DatetimeIndex(df_recent.index)
+            if ir.tz is not None:
+                ir = ir.tz_convert(TZ).tz_localize(None)
+            df_recent.index = ir.normalize()
+            df_recent = df_recent[~df_recent.index.duplicated(keep="last")]
+            df = pd.concat([df, df_recent]).sort_index()
+            df = df[~df.index.duplicated(keep="last")]
+
+    if not df5.empty and not df.empty:
+        last_idx = df.index[-1]
+        g = df5[df5.index.date == last_idx.date()]
+        if len(g) >= 40:
+            df.loc[last_idx, "High"] = max(df.loc[last_idx, "Open"], df.loc[last_idx, "Close"], g["High"].max())
+            df.loc[last_idx, "Low"] = min(df.loc[last_idx, "Open"], df.loc[last_idx, "Close"], g["Low"].min())
+            df.loc[last_idx, "Close"] = g["Close"].iloc[-1]
+            df.loc[last_idx, "Volume"] = max(df.loc[last_idx, "Volume"], g["Volume"].sum())
 
     return df, idx_df
 
@@ -1479,7 +1489,6 @@ def simulate_user_strategy(df, idx_df, params):
     d_etf = df.reset_index().rename(columns={df.index.name or "index": "date"})
     d_etf["date"] = pd.to_datetime(d_etf["date"]).dt.strftime("%Y-%m-%d")
 
-    # 1. 依 MA_Source 決定均線計算基準（大盤 idx_df 或標的 df）
     if ma_src_mode == "STOCK" or idx_df is None or idx_df.empty:
         src_df = d_etf[["date", "Close"]].rename(columns={"Close": "close"}).copy()
     else:
@@ -1490,7 +1499,6 @@ def simulate_user_strategy(df, idx_df, params):
     src_df["ma_fast"] = _calc_ma(src_df["close"], len_f, cross_ma_type)
     src_df["ma_slow"] = _calc_ma(src_df["close"], len_s, cross_ma_type)
 
-    # 2. 對齊至標的 df 交易日
     aligned = pd.merge(
         d_etf[["date"]],
         src_df.rename(columns={"close": "sig_c"}),
@@ -1508,14 +1516,14 @@ def simulate_user_strategy(df, idx_df, params):
     highs  = d_etf["High"].astype(float).values
     closes = d_etf["Close"].astype(float).values
 
-    pos = 0               # 1(多), -1(空), 0(空手)
+    pos = 0
     ep = 0.0
     ei = 0
     ent_label = ""
-    last_side = 0         # 上筆平倉方向: 1(多), -1(空), 0(無)
-    last_loss = False     # 上筆平倉是否虧損
-    cooldown_left = 0     # 剩餘冷卻交易日
-    wait_for_bull = False # 空單停損後的空手狀態，待 5>10 翻多
+    last_side = 0
+    last_loss = False
+    cooldown_left = 0
+    wait_for_bull = False
     trades = []
 
     def _close(i, xp, lbl):
@@ -1550,7 +1558,6 @@ def simulate_user_strategy(df, idx_df, params):
         if pos == 0:
             pos, ep, ei, ent_label = -1, px, i, lbl
 
-    # 3. 逐日執行（昨日收盤確認訊號，今日標的開盤執行）
     for i in range(1, len(d_etf)):
         if cooldown_left > 0:
             cooldown_left -= 1
@@ -1566,7 +1573,6 @@ def simulate_user_strategy(df, idx_df, params):
         o = opens[i]
         h = highs[i]
 
-        # A. 今日開盤狀態切換
         if pos == 0:
             if wait_for_bull:
                 if bull_ma:
@@ -1607,7 +1613,6 @@ def simulate_user_strategy(df, idx_df, params):
                     last_side, last_loss = -1, this_loss
                     _buy(i, o, "金叉補空翻多")
 
-        # B. 盤中檢查空單固定停損（以標的最高價判定，跳空以開盤價計）
         if pos < 0 and sl_pct > 0:
             stop_p = ep * (1.0 + sl_pct / 100.0)
             if h >= stop_p:
@@ -1769,115 +1774,19 @@ def strategy_page():
         with st.container(key="trade_card"):
             st.markdown(f"<div class='fl-h'>最近 10 筆模擬交易<small>共累積 {len(s['trades'])} 筆</small></div>", unsafe_allow_html=True)
             st.dataframe(pd.DataFrame(s["trades"][-10:][::-1]), hide_index=True, use_container_width=True)
+
 # ───────────────────────── 頁面三：匯率 (USD/TWD & 外資期貨空單) ─────────────────────────
-import pandas as pd
-
-
-def align_intraday_window(
-    df: pd.DataFrame,
-    step_sec: int = 300,
-    start_hr: int = 9,
-    start_min: int = 0,
-    dur_min: int = 270,
-    tz: str = "Asia/Taipei",
-) -> pd.DataFrame:
-    """
-    將分時資料對齊至指定時間窗（盤中 09:00~13:30 共 270 分鐘；盤後 13:35~23:55 共 620 分鐘），
-    僅於已發生時間格點內前向填補，避免缺漏斷點或未來時間虛構數值。
-    """
-    if df is None or df.empty:
-        return pd.DataFrame()
-
-    out = df.copy()
-
-    if isinstance(out.index, pd.DatetimeIndex):
-        ts = out.index
-    else:
-        time_col = next(
-            (c for c in ["datetime", "timestamp", "time", "date"] if c in out.columns),
-            None,
-        )
-        if time_col is None:
-            return out
-        ts = pd.to_datetime(out[time_col], errors="coerce")
-        out = out.drop(columns=[time_col])
-
-    if ts.tzinfo is None:
-        ts = ts.tz_localize(tz)
-    else:
-        ts = ts.tz_convert(tz)
-
-    out.index = ts
-    out = out[~out.index.isna()].sort_index()
-    if out.empty:
-        return pd.DataFrame()
-
-    anchor_day = out.index[-1].normalize()
-    start_dt = anchor_day + pd.Timedelta(hours=start_hr, minutes=start_min)
-    end_dt = start_dt + pd.Timedelta(minutes=dur_min)
-
-    window_df = out[(out.index >= start_dt) & (out.index <= end_dt)]
-    if window_df.empty:
-        return pd.DataFrame()
-
-    full_grid = pd.date_range(
-        start=start_dt,
-        end=end_dt,
-        freq=f"{step_sec}s",
-        tz=tz,
-    )
-
-    window_df = window_df[~window_df.index.duplicated(keep="last")]
-    aligned = window_df.reindex(full_grid)
-
-    now_ts = pd.Timestamp.now(tz=tz)
-    valid_mask = aligned.index <= min(window_df.index[-1], now_ts)
-
-    price_cols = [
-        c for c in ["close", "price", "value", "open", "high", "low"] if c in aligned.columns
-    ]
-    if price_cols:
-        aligned.loc[valid_mask, price_cols] = aligned.loc[valid_mask, price_cols].ffill()
-        first_valid_col = "close" if "close" in price_cols else price_cols[0]
-        aligned.loc[valid_mask, price_cols] = aligned.loc[valid_mask, price_cols].bfill(limit=2)
-        aligned = aligned.dropna(subset=[first_valid_col])
-
-    aligned.index.name = "datetime"
-    return aligned
-
-
-# ─────────────────────────版面三 匯率 ─────────────────────────
 def fx_page():
-    daily = load_daily(FX_TICKER)
-
+    daily = load_daily(FX_TICKER, period="max")
     with st.container(key="chart_card_fx"):
         l, r = st.columns([5, 2], vertical_alignment="center")
-        l.markdown(
-            f"<div class='ttl'>美元兌新台幣<span>USD/TWD ({FX_TICKER})</span></div>",
-            unsafe_allow_html=True,
-        )
+        l.markdown(f"<div class='ttl'>美元兌新台幣<span>USD/TWD ({FX_TICKER})</span></div>", unsafe_allow_html=True)
         with r:
-            tf = pick("週期", ["盤中", "盤後", "日線"], "tf_fx")
-
-        if tf in ("盤中", "盤後"):
-            raw_intraday = load_fx_intraday()
-            if tf == "盤中":
-                start_hr, start_min, dur_min, grid_sec = 9, 0, 270, 3600
-            else:
-                # 13:35 到 23:55 共 620 分鐘，每 2 小時一格刻度
-                start_hr, start_min, dur_min, grid_sec = 13, 35, 620, 7200
-
-            d = align_intraday_window(
-                raw_intraday,
-                step_sec=300,
-                start_hr=start_hr,
-                start_min=start_min,
-                dur_min=dur_min,
-                tz="Asia/Taipei",
-            )
-
+            tf = pick("週期", ["分時圖", "日線圖"], "tf_fx")
+        if tf == "分時圖":
+            d = load_fx_intraday()
             if d.empty or daily.empty:
-                st.warning(f"目前抓不到「{tf}」時段的匯率分時資料，請切換至其他時段或稍後再試。")
+                st.warning("目前抓不到匯率分時資料，請切換至日線圖或稍後再試。")
             else:
                 components.html(
                     intraday_html(
@@ -1888,16 +1797,16 @@ def fx_page():
                         floor=0.05,
                         dec=2,
                         mm=0.01,
-                        start_hr=start_hr,
-                        dur_min=dur_min,
-                        grid_sec=grid_sec,
+                        start_hr=0,
+                        dur_min=1435,
+                        grid_sec=7200,
                     ),
                     height=400,
                 )
         elif daily.empty:
             st.warning("匯率日線資料載入失敗。")
         else:
-            components.html(daily_line_html(daily, h=390), height=400)
+            components.html(daily_line_html(daily, h=390, n=600), height=400)
 
     st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
     with st.container(key="fx_flow_card"):
@@ -1907,7 +1816,6 @@ def fx_page():
             components.html(fx_oi_html(fx_days), height=165, scrolling=False)
         else:
             st.warning("目前無法取得期交所外資台指期未平倉資料。")
-
 
 # ───────────────────────── 頁面四：晨會與一鍵問問 AI ─────────────────────────
 @st.cache_data(ttl=900, show_spinner=False)
@@ -5561,9 +5469,4 @@ with st.container(key="body"):
         market_page()
     elif page == "策略":
         strategy_page()
-    elif page == "匯率":
-        fx_page()
-    elif page == "晨會":
-        briefing_page()
-    elif page == "練習":
-        practice_page()
+    elif page 
