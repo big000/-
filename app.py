@@ -1421,9 +1421,10 @@ def market_page():
             st.warning("目前無法取得證交所三大法人與融資融券資料。")
 
 # ───────────────────────── 頁面二：策略 (大盤 SMA240 / EMA5 / EMA10 → 00631L) ─────────────────────────
+# ───────────────────────── 頁面二：策略 (大盤 SMA240 / EMA5 / EMA10 → 00631L) ─────────────────────────
 @st.cache_data(ttl=300, show_spinner=False)
 def strategy_data():
-    """載入並對齊 00631L 日線、00631L 5分K 與 大盤(^TWII) 官方校準日線（盡量往前抓 max）"""
+    """載入並對齊 00631L 日線、00631L 5分K 與 大盤(^TWII) 官方校準日線"""
     df = load_daily(SYM, "max").copy()
     idx_df = load_taiex_daily_verified("max").copy()
     df5 = load_5m_all(SYM)
@@ -1461,7 +1462,7 @@ def _calc_ma(series, n, ma_type):
 
 
 def simulate_user_strategy(df, idx_df, params):
-    """依大盤/標的均線訊號執行（無多單停損、僅空單盤中固定停損 + 多空皆虧冷卻 + 金叉翻多）"""
+    """完全依使用者貼上的 strategy() 逐日狀態機執行"""
     if df.empty:
         return None
 
@@ -1478,6 +1479,7 @@ def simulate_user_strategy(df, idx_df, params):
     d_etf = df.reset_index().rename(columns={df.index.name or "index": "date"})
     d_etf["date"] = pd.to_datetime(d_etf["date"]).dt.strftime("%Y-%m-%d")
 
+    # 1. 依 MA_Source 決定均線計算基準（大盤 idx_df 或標的 df）
     if ma_src_mode == "STOCK" or idx_df is None or idx_df.empty:
         src_df = d_etf[["date", "Close"]].rename(columns={"Close": "close"}).copy()
     else:
@@ -1488,6 +1490,7 @@ def simulate_user_strategy(df, idx_df, params):
     src_df["ma_fast"] = _calc_ma(src_df["close"], len_f, cross_ma_type)
     src_df["ma_slow"] = _calc_ma(src_df["close"], len_s, cross_ma_type)
 
+    # 2. 對齊至標的 df 交易日
     aligned = pd.merge(
         d_etf[["date"]],
         src_df.rename(columns={"close": "sig_c"}),
@@ -1505,14 +1508,14 @@ def simulate_user_strategy(df, idx_df, params):
     highs  = d_etf["High"].astype(float).values
     closes = d_etf["Close"].astype(float).values
 
-    pos = 0
+    pos = 0               # 1(多), -1(空), 0(空手)
     ep = 0.0
     ei = 0
     ent_label = ""
-    last_side = 0
-    last_loss = False
-    cooldown_left = 0
-    wait_for_bull = False
+    last_side = 0         # 上筆平倉方向: 1(多), -1(空), 0(無)
+    last_loss = False     # 上筆平倉是否虧損
+    cooldown_left = 0     # 剩餘冷卻交易日
+    wait_for_bull = False # 空單停損後的空手狀態，待 5>10 翻多
     trades = []
 
     def _close(i, xp, lbl):
@@ -1547,40 +1550,39 @@ def simulate_user_strategy(df, idx_df, params):
         if pos == 0:
             pos, ep, ei, ent_label = -1, px, i, lbl
 
-    for i in range(2, len(d_etf)):
+    # 3. 逐日執行（昨日收盤確認訊號，今日標的開盤執行）
+    for i in range(1, len(d_etf)):
         if cooldown_left > 0:
             cooldown_left -= 1
             continue
 
-        if np.isnan(ma_flt[i - 1]) or np.isnan(ma_s[i - 1]) or np.isnan(ma_s[i - 2]):
+        if np.isnan(ma_flt[i - 1]) or np.isnan(ma_s[i - 1]):
             continue
 
-        below_year  = sig_c[i - 1] < ma_flt[i - 1]
-        above_year  = not below_year
-        bull_ma     = ma_f[i - 1] > ma_s[i - 1]
-        bear_ma     = ma_f[i - 1] < ma_s[i - 1]
-        gold_cross  = (ma_f[i - 1] > ma_s[i - 1]) and (ma_f[i - 2] <= ma_s[i - 2])
-        death_cross = (ma_f[i - 1] < ma_s[i - 1]) and (ma_f[i - 2] >= ma_s[i - 2])
+        below_year = sig_c[i - 1] < ma_flt[i - 1]
+        bear_ma    = ma_f[i - 1] < ma_s[i - 1]
+        bull_ma    = ma_f[i - 1] > ma_s[i - 1]
 
         o = opens[i]
         h = highs[i]
 
-        if pos < 0:
-            if gold_cross or (above_year and bull_ma):
-                this_loss = o >= ep
-                if cd_days > 0 and this_loss and last_loss and last_side == 1:
-                    _close(i, o, f"多空皆虧_冷卻{cd_days}日")
-                    cooldown_left = cd_days - 1
-                    last_side, last_loss, wait_for_bull = 0, False, False
+        # A. 今日開盤狀態切換
+        if pos == 0:
+            if wait_for_bull:
+                if bull_ma:
+                    _buy(i, o, "金叉翻多")
+                    wait_for_bull = False
+            else:
+                if below_year and bear_ma:
+                    if allow_short:
+                        _short(i, o, "破年線+死叉放空")
+                    else:
+                        wait_for_bull = True
                 else:
-                    last_side, last_loss = -1, this_loss
-                    _close(i, o, "EMA金叉回補")
-                    if bull_ma or gold_cross:
-                        _buy(i, o, "金叉翻多")
-                        wait_for_bull = False
+                    _buy(i, o, "多頭進場")
 
         elif pos > 0:
-            if below_year and (death_cross or bear_ma):
+            if below_year and bear_ma:
                 this_loss = o <= ep
                 if cd_days > 0 and this_loss and last_loss and last_side == -1:
                     _close(i, o, f"多空皆虧_冷卻{cd_days}日")
@@ -1588,22 +1590,24 @@ def simulate_user_strategy(df, idx_df, params):
                     last_side, last_loss, wait_for_bull = 0, False, False
                 else:
                     last_side, last_loss = 1, this_loss
-                    if allow_short and death_cross:
+                    if allow_short:
                         _short(i, o, "破年線+死叉反手放空")
                     else:
-                        _close(i, o, "破年線+死叉出場")
+                        _close(i, o, "破年線+死叉空手避險")
                         wait_for_bull = True
 
-        if pos == 0:
-            if gold_cross or (above_year and bull_ma and not wait_for_bull):
-                _buy(i, o, "EMA金叉進場" if gold_cross else "年線上多頭進場")
-                wait_for_bull = False
-            elif wait_for_bull and bull_ma:
-                _buy(i, o, "金叉翻多")
-                wait_for_bull = False
-            elif allow_short and below_year and death_cross and not wait_for_bull:
-                _short(i, o, "破年線+死叉放空")
+        elif pos < 0:
+            if bull_ma:
+                this_loss = o >= ep
+                if cd_days > 0 and this_loss and last_loss and last_side == 1:
+                    _close(i, o, f"多空皆虧_冷卻{cd_days}日")
+                    cooldown_left = cd_days - 1
+                    last_side, last_loss, wait_for_bull = 0, False, False
+                else:
+                    last_side, last_loss = -1, this_loss
+                    _buy(i, o, "金叉補空翻多")
 
+        # B. 盤中檢查空單固定停損（以標的最高價判定，跳空以開盤價計）
         if pos < 0 and sl_pct > 0:
             stop_p = ep * (1.0 + sl_pct / 100.0)
             if h >= stop_p:
@@ -1634,7 +1638,7 @@ def simulate_user_strategy(df, idx_df, params):
         if below_now and bear_now:
             next_msg = "❄️ 明日開盤反手放空 00631L（破年線+死叉）" if allow_short else "⚪ 明日開盤平倉轉空手避險（破年線+死叉）"
         else:
-            next_msg = "🔥 續抱多單（無多單停損，僅於破年線且死叉時出場）"
+            next_msg = "🔥 續抱多單"
     else:
         if bull_now:
             next_msg = "🔥 明日開盤補空翻多 00631L（金叉）"
@@ -1765,7 +1769,6 @@ def strategy_page():
         with st.container(key="trade_card"):
             st.markdown(f"<div class='fl-h'>最近 10 筆模擬交易<small>共累積 {len(s['trades'])} 筆</small></div>", unsafe_allow_html=True)
             st.dataframe(pd.DataFrame(s["trades"][-10:][::-1]), hide_index=True, use_container_width=True)
-
 # ───────────────────────── 頁面三：匯率 (USD/TWD & 外資期貨空單) ─────────────────────────
 import pandas as pd
 
