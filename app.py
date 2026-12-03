@@ -5469,4 +5469,10 @@ with st.container(key="body"):
         market_page()
     elif page == "策略":
         strategy_page()
-    elif page 
+    elif page== "匯率":
+        fx_page()
+    elif page == "晨會":
+        briefing_page()
+    elif page == "練習":
+        practice_page()
+ 
