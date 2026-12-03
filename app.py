@@ -1426,11 +1426,21 @@ def market_page():
         else:
             st.warning("目前無法取得證交所三大法人與融資融券資料。")
 
-# ───────────────────────── 頁面二：策略 (00631L.TW) ─────────────────────────
+# ───────────────────────── 頁面二：策略 (大盤 SMA240 / EMA5 / EMA10 → 00631L) ─────────────────────────
 @st.cache_data(ttl=300, show_spinner=False)
 def strategy_data():
+    """載入並對齊 00631L 日線、00631L 5分K 與 大盤(^TWII) 官方校準日線"""
     df = load_daily(SYM, "3y").copy()
+    idx_df = load_taiex_daily_verified("3y").copy()
     df5 = load_5m_all(SYM)
+
+    if not df.empty:
+        i_etf = pd.DatetimeIndex(df.index)
+        if i_etf.tz is not None:
+            i_etf = i_etf.tz_convert(TZ).tz_localize(None)
+        df.index = i_etf.normalize()
+        df = df[~df.index.duplicated(keep="last")].sort_index()
+
     intra = {}
     if not df5.empty:
         for dt, g in df5.groupby(df5.index.date):
@@ -1443,227 +1453,299 @@ def strategy_data():
                 df.loc[last_idx, "Low"] = min(df.loc[last_idx, "Open"], df.loc[last_idx, "Close"], g["Low"].min())
                 df.loc[last_idx, "Close"] = g["Close"].iloc[-1]
                 df.loc[last_idx, "Volume"] = max(df.loc[last_idx, "Volume"], g["Volume"].sum())
-    return df, intra
 
-def simulate(df, intra, em=1.04, xm=0.98, sl=0.05, tp1=0.20, sl1=0.03, cool=5):
-    d = df.copy()
-    for p in (5, 10, 240):
-        d[f"m{p}"] = d.Close.rolling(p).mean()
+    if not idx_df.empty:
+        i_tw = pd.DatetimeIndex(idx_df.index)
+        if i_tw.tz is not None:
+            i_tw = i_tw.tz_convert(TZ).tz_localize(None)
+        idx_df.index = i_tw.normalize()
+        idx_df = idx_df[~idx_df.index.duplicated(keep="last")].sort_index()
+
+    return df, idx_df, intra
+
+
+def _ema_cross_trigger_price(e_fast_prev, e_slow_prev, fast_n=5, slow_n=10):
+    """精確反推次日大盤收盤價需達多少點，才能使 EMA(fast) 與 EMA(slow) 發生交叉"""
+    af = 2.0 / (fast_n + 1.0)
+    as_ = 2.0 / (slow_n + 1.0)
+    if abs(af - as_) < 1e-12:
+        return None
+    return ((1.0 - as_) * e_slow_prev - (1.0 - af) * e_fast_prev) / (af - as_)
+
+
+def simulate(
+    df,
+    idx_df,
+    intra,
+    fast_n=5,
+    slow_n=10,
+    ann_n=240,
+    sl_long=0.05,
+    sl_short=0.05,
+    allow_short_below=True,
+    allow_long_below=False,
+    cool=0,
+):
+    """
+    大盤(^TWII) SMA240 / EMA5 / EMA10 訊號驅動 00631L 策略回測：
+    - 均線與年線全部以「大盤(^TWII) 收盤價」計算，避免 00631L 槓桿耗損干擾訊號。
+    - 訊號於前一日收盤確認，次日以 00631L 開盤價執行；硬停損以 5 分 K 盤中精準判定。
+    - 支援年線下反手放空、空單回補後無縫空轉多（不漏接反轉）。
+    """
+    if df.empty or idx_df.empty:
+        return None
+
+    # 1. 先以完整大盤計算 SMA240 / EMA5 / EMA10（確保暖機完整），再對齊至 00631L 交易日
+    ix = idx_df[["Close"]].copy()
+    ix["idx_ema_f"] = ix["Close"].ewm(span=int(fast_n), adjust=False).mean()
+    ix["idx_ema_s"] = ix["Close"].ewm(span=int(slow_n), adjust=False).mean()
+    ix["idx_sma_a"] = ix["Close"].rolling(int(ann_n)).mean()
+    ix = ix.rename(columns={"Close": "idx_close"})
+
+    d = df.join(ix, how="inner").dropna(subset=["idx_sma_a"]).copy()
+    if len(d) < 3:
+        return None
+
     O, Hh, L, C = d["Open"].values, d["High"].values, d["Low"].values, d["Close"].values
-    M5, M10, M240 = d["m5"].values, d["m10"].values, d["m240"].values
+    IC = d["idx_close"].values
+    EF = d["idx_ema_f"].values
+    ES = d["idx_ema_s"].values
+    SA = d["idx_sma_a"].values
     dates = [x.date() for x in d.index]
-    pos, ep, reg, ei, last, tr = 0, 0.0, 0, 0, -9999, []
-    ent_label = ""
 
-    def close(i, xp, why):
-        nonlocal pos, reg, last
+    pos = 0          # +1=做多, -1=做空, 0=空手
+    ep = 0.0
+    ei = 0
+    last_exit = -9999
+    ent_label = ""
+    tr = []
+
+    def close_pos(i, xp, why):
+        nonlocal pos, last_exit, ep, ent_label
+        if pos == 0:
+            return
+        # 00631L ETF 交易成本估計（手續費+0.1%證交稅，空單加計 0.08% 融券費）
+        fee_pct = 0.27 if pos > 0 else 0.35
+        raw_ret = (xp / ep - 1.0) * 100.0 if pos > 0 else (1.0 - xp / ep) * 100.0
+        net_ret = raw_ret - fee_pct
         tr.append(dict(
+            方向="🔥 多" if pos > 0 else "❄️ 空",
             進場日=d.index[ei].date(),
             進場標籤=ent_label,
             進場價=round(ep, 2),
             出場日=d.index[i].date(),
             出場價=round(xp, 2),
-            報酬率=f"{(xp / ep - 1) * 100 - 0.4:+.2f}%",
+            報酬率=f"{net_ret:+.2f}%",
             原因=why,
             K棒="5分K" if dates[i] in intra else "日K",
         ))
-        pos, reg, last = 0, 0, i
+        pos, ep, ent_label, last_exit = 0, 0.0, "", i
 
-    for i in range(241, len(d)):
-        m5, m10, m240 = M5[i - 1], M10[i - 1], M240[i - 1]
-        m5b, m10b = M5[i - 2], M10[i - 2]
+    for i in range(2, len(d)):
+        # 昨日大盤收盤訊號（避免未來函數）
+        ic_1 = IC[i - 1]
+        ef_1, es_1, sa_1 = EF[i - 1], ES[i - 1], SA[i - 1]
+        ef_2, es_2 = EF[i - 2], ES[i - 2]
+
+        above_ann = ic_1 >= sa_1
+        gc = (ef_1 > es_1) and (ef_2 <= es_2)      # 大盤 EMA5 黃金交叉 EMA10
+        dc = (ef_1 < es_1) and (ef_2 >= es_2)      # 大盤 EMA5 死亡交叉 EMA10
+        bull_state = ef_1 > es_1
+        bear_state = ef_1 < es_1
+
         bars = intra.get(dates[i]) or [(O[i], Hh[i], L[i], C[i])]
+        open_px = bars[0][0]
 
-        for j, (bo, bh, bl, bc) in enumerate(bars):
-            if pos > 0:
-                if reg == 1:
-                    tp_p = ep * (1.0 + tp1)
-                    sl_p = ep * (1.0 - sl1)
-                    if bo >= tp_p:
-                        close(i, bo, "弱勢觸價停利")
-                    elif bo <= sl_p:
-                        close(i, bo, "弱勢觸價停損")
-                    elif bl <= sl_p:
-                        close(i, sl_p, "弱勢觸價停損")
-                    elif bh >= tp_p:
-                        close(i, tp_p, "弱勢觸價停利")
-                elif reg == 2:
-                    sl_p = ep * (1.0 - sl)
-                    exit_ma = m5 * xm
-                    if bo < ep and bo <= sl_p:
-                        close(i, bo, "強勢觸價停損")
-                    elif bo > ep and bo <= exit_ma:
-                        close(i, bo, "強勢均線停利")
-                    else:
-                        if exit_ma > ep:
-                            if bo > exit_ma and bl <= exit_ma:
-                                close(i, exit_ma, "強勢均線停利")
-                            elif bo <= ep:
-                                if bl <= sl_p:
-                                    close(i, sl_p, "強勢觸價停損")
-                                elif bh > ep:
-                                    close(i, min(round(ep + 0.01, 2), exit_ma), "強勢均線停利")
-                        else:
-                            if bl <= sl_p:
-                                close(i, sl_p, "強勢觸價停損")
-            elif (i - last) > cool:
-                ent, r, lbl = None, 0, ""
-                if m5 < m240:
-                    if j == 0 and m5 > m10 and m5b <= m10b:
-                        ent, r, lbl = bo, 1, "弱勢進場"
-                else:
-                    lv = m5 * em
-                    if bo >= lv:
-                        ent, r, lbl = bo, 2, "強勢觸價進場"
-                    elif bh >= lv:
-                        ent, r, lbl = lv, 2, "強勢觸價進場"
+        # ── 1. 開盤優先執行訊號出場／反手（完整保留年線下放空與空轉多反轉） ──
+        if pos > 0:
+            if dc or (not above_ann and bear_state):
+                close_pos(i, open_px, "大盤EMA死叉平多" if dc else "大盤破年線且空頭平多")
+                if (not above_ann) and allow_short_below and bear_state:
+                    pos, ep, ei, ent_label = -1, open_px, i, "年線下反手空"
+        elif pos < 0:
+            if gc or (above_ann and bull_state):
+                close_pos(i, open_px, "大盤EMA金叉回補" if gc else "大盤站上年線回補")
+                if bull_state and (above_ann or allow_long_below):
+                    pos, ep, ei, ent_label = 1, open_px, i, ("年線上空轉多" if above_ann else "年線下空轉多")
 
-                if ent is not None:
-                    pos, ep, reg, ei, ent_label = 1, ent, r, i, lbl
-                    if r == 1:
-                        tp_p = ep * (1.0 + tp1)
-                        sl_p = ep * (1.0 - sl1)
-                        if bl <= sl_p:
-                            close(i, sl_p, "弱勢觸價停損")
-                        elif bh >= tp_p:
-                            close(i, tp_p, "弱勢觸價停利")
-                    elif r == 2:
-                        sl_p = ep * (1.0 - sl)
-                        exit_ma = m5 * xm
-                        chk_low = bl if ent == bo else bc
-                        if chk_low < ep and chk_low <= sl_p:
-                            close(i, sl_p, "強勢觸價停損")
-                        elif exit_ma > ep and chk_low > ep and chk_low <= exit_ma:
-                            close(i, min(chk_low, exit_ma), "強勢均線停利")
+        # ── 2. 空手開盤進場判定 ──
+        if pos == 0 and (i - last_exit) > cool:
+            if above_ann:
+                if gc or (bull_state and last_exit < 0):
+                    pos, ep, ei, ent_label = 1, open_px, i, "年線上EMA金叉多"
+                elif bull_state and (IC[i - 2] < SA[i - 2]):
+                    pos, ep, ei, ent_label = 1, open_px, i, "站回年線轉多"
+            else:
+                if allow_short_below and (dc or (bear_state and IC[i - 2] >= SA[i - 2])):
+                    pos, ep, ei, ent_label = -1, open_px, i, "年線下EMA死叉空" if dc else "跌破年線轉空"
+                elif allow_long_below and gc:
+                    pos, ep, ei, ent_label = 1, open_px, i, "年線下反彈金叉多"
+
+        # ── 3. 盤中 5 分 K 硬停損監控 ──
+        for bo, bh, bl, bc in bars:
+            if pos > 0 and sl_long > 0:
+                sl_px = ep * (1.0 - sl_long)
+                if bo <= sl_px:
+                    close_pos(i, bo, "多單跳空停損")
+                    break
+                elif bl <= sl_px:
+                    close_pos(i, sl_px, "多單觸價停損")
+                    break
+            elif pos < 0 and sl_short > 0:
+                sl_px = ep * (1.0 + sl_short)
+                if bo >= sl_px:
+                    close_pos(i, bo, "空單跳空停損")
+                    break
+                elif bh >= sl_px:
+                    close_pos(i, sl_px, "空單觸價停損")
+                    break
 
     N = len(d)
     return dict(
         pos=pos,
         ep=ep,
-        reg=reg,
         ent_label=ent_label if pos else "",
         since=d.index[ei].date() if pos else None,
-        cd=max(0, cool + 1 - (N - last)) if last > 0 else 0,
-        m5=M5[-1],
-        m10=M10[-1],
-        m240=M240[-1],
-        m5b=M5[-2],
-        m10b=M10[-2],
+        cd=max(0, cool + 1 - (N - last_exit)) if (last_exit > 0 and cool > 0) else 0,
+        idx_close=float(IC[-1]),
+        idx_prev=float(IC[-2]),
+        ef=float(EF[-1]),
+        es=float(ES[-1]),
+        sa=float(SA[-1]),
+        efb=float(EF[-2]),
+        esb=float(ES[-2]),
+        etf_last=float(C[-1]),
+        etf_prev=float(C[-2]),
+        last_date=d.index[-1].date(),
         trades=tr,
     )
 
-def entry_plan(df, s, em, xm, sl, tp1, sl1):
-    c = df.Close.values
-    last = float(c[-1])
-    limit_up = last * 1.20  # 00631L 槓桿 ETF 單日漲停上限 +20%
 
-    if s["m5"] < s["m240"]:
-        hit = s["m5"] > s["m10"] and s["m5b"] <= s["m10b"]
-        if hit:
-            ent, how = last, f"【弱勢進場】5MA 已上穿 10MA，明日開盤進場（以最新價 {last:,.2f} 估算）"
-        elif s["m5"] > s["m10"]:
-            return None, None, None, "【弱勢區間】5MA 已在 10MA 之上，需先回落到 10MA 下方、再重新上穿才會有弱勢進場訊號"
-        else:
-            trig = float(c[-9:].sum() - 2 * c[-4:].sum())
-            over_tag = "（已超越當日的漲停價格）" if trig > limit_up else ""
-            ent = trig
-            how = f"【弱勢區間】收盤價需站上 {trig:,.2f}{over_tag}，5MA 才會上穿 10MA，隔日開盤進場（此價為估算進場價）"
-        return ent, ent * (1.0 - sl1), ent * (1.0 + tp1), how
+def entry_plan(s, fast_n=5, slow_n=10, allow_short_below=True, allow_long_below=False):
+    """計算明日大盤 EMA5/EMA10 黃金交叉與死亡交叉的精確臨界點位"""
+    above_ann = s["idx_close"] >= s["sa"]
+    gc_today = (s["ef"] > s["es"]) and (s["efb"] <= s["esb"])
+    dc_today = (s["ef"] < s["es"]) and (s["efb"] >= s["esb"])
+    cross_pt = _ema_cross_trigger_price(s["ef"], s["es"], fast_n, slow_n)
 
-    ent = s["m5"] * em
-    over_tag = "（已超越當日的漲停價格）" if ent > limit_up else ""
-    stop_loss_only = ent * (1.0 - sl)
-    return ent, stop_loss_only, None, f"【強勢觸價進場】盤中價 ≥ {ent:,.2f}{over_tag}（前日 5MA {s['m5']:,.2f} × {em}）即觸價買進"
+    if gc_today and (above_ann or allow_long_below):
+        return cross_pt, f"【明日開盤買進 00631L】大盤今日已出現 EMA{fast_n} 黃金交叉 EMA{slow_n}（{'年線上' if above_ann else '年線下反彈'}），明日開盤市價進場做多。"
+    if dc_today and (not above_ann) and allow_short_below:
+        return cross_pt, f"【明日開盤放空 00631L】大盤位於年線下且今日出現 EMA{fast_n} 死亡交叉 EMA{slow_n}，明日開盤市價進場放空。"
+
+    if above_ann:
+        if s["ef"] > s["es"]:
+            return cross_pt, (
+                f"【大盤年線上・EMA 多頭排列】目前大盤 EMA{fast_n} ({s['ef']:,.2f}) > EMA{slow_n} ({s['es']:,.2f})；"
+                f"若明日大盤收盤跌破 {cross_pt:,.2f} 點將觸發死叉轉弱。"
+            )
+        return cross_pt, (
+            f"【大盤年線上・等待金叉】明日大盤收盤需站上 {cross_pt:,.2f} 點，"
+            f"EMA{fast_n} 才會黃金交叉 EMA{slow_n}，於隔日開盤買進 00631L。"
+        )
+    else:
+        if s["ef"] < s["es"]:
+            return cross_pt, (
+                f"【大盤年線下・EMA 空頭排列】目前大盤位於 SMA240 ({s['sa']:,.2f}) 下方；"
+                f"明日大盤收盤需站上 {cross_pt:,.2f} 點才會金叉轉強（站回年線需 {s['sa']:,.2f} 點）。"
+            )
+        return cross_pt, (
+            f"【大盤年線下・反彈架構】若明日大盤收盤跌破 {cross_pt:,.2f} 點將觸發 EMA{fast_n}/EMA{slow_n} 死叉"
+            + ("，隔日開盤反手放空 00631L。" if allow_short_below else "（目前未開啟放空）。")
+        )
+
 
 def strategy_page():
     with st.container(key="strat_card"):
         st.markdown(
-            "<div class='fl-h'>策略：狀態與訊號"
-            "<small>00631L · 已同步 XQ 新版「強勢區間成本分流出場 + Label 標記版」邏輯（以 5 分 K 時序精準判定）</small></div>",
+            "<div class='fl-h'>策略：大盤 SMA240 / EMA5 / EMA10 訊號"
+            "<small>以加權指數 (^TWII) 均線判定趨勢與交叉，次日開盤操作 00631L（盤中 5 分 K 停損監控）</small></div>",
             unsafe_allow_html=True,
         )
-        with st.spinner("同步歷史資料…"):
-            df, intra = strategy_data()
-        if len(df) < 245:
-            st.error("歷史資料不足 245 根，無法計算 240MA。")
+        with st.spinner("同步大盤 (^TWII) 與 00631L 歷史資料…"):
+            df, idx_df, intra = strategy_data()
+
+        if len(df) < 245 or len(idx_df) < 245:
+            st.error("歷史資料不足 245 根，無法計算大盤 SMA240。")
             return
         if not intra:
-            st.warning("抓不到 5 分 K，回測退回日 K 判斷。")
-        with st.expander("⚙️ 策略參數設定"):
-            c = st.columns(6)
-            em = c[0].number_input("強勢進場乘數", value=1.04, step=0.01)
-            xm = c[1].number_input("強勢出場乘數", value=0.98, step=0.01)
-            sl = c[2].number_input("強勢停損 %", value=5.0, step=0.5) / 100.0
-            tp1 = c[3].number_input("弱勢停利 %", value=20.0, step=1.0) / 100.0
-            sl1 = c[4].number_input("弱勢停損 %", value=3.0, step=0.5) / 100.0
-            cool = int(c[5].number_input("冷卻交易日", value=5, step=1))
+            st.warning("抓不到 00631L 5 分 K，盤中停損退回日 K 判斷。")
 
-        s = simulate(df, intra, em, xm, sl, tp1, sl1, cool)
-        is_strong = s["m5"] > s["m240"]
-        last = float(df.Close.iloc[-1])
-        m = st.columns(4)
-        m[0].metric("最新價", f"{last:,.2f}", f"{(last / df.Close.iloc[-2] - 1) * 100:+.2f}%")
-        m[1].metric("區間", "強勢區間" if is_strong else "弱勢區間")
-        m[2].metric("5MA / 10MA", f"{s['m5']:,.2f} / {s['m10']:,.2f}")
-        m[3].metric("240MA", f"{s['m240']:,.2f}")
+        with st.expander("⚙️ 策略參數設定（大盤 SMA240 / EMA5 / EMA10）"):
+            c1, c2, c3, c4, c5, c6 = st.columns(6)
+            fast_n = int(c1.number_input("大盤快線 EMA", value=5, min_value=2, max_value=30, step=1))
+            slow_n = int(c2.number_input("大盤慢線 EMA", value=10, min_value=3, max_value=60, step=1))
+            ann_n = int(c3.number_input("大盤年線 SMA", value=240, min_value=60, max_value=300, step=10))
+            sl_long = c4.number_input("多單硬停損 % (0=關)", value=5.0, min_value=0.0, max_value=30.0, step=0.5) / 100.0
+            sl_short = c5.number_input("空單硬停損 % (0=關)", value=5.0, min_value=0.0, max_value=30.0, step=0.5) / 100.0
+            cool = int(c6.number_input("冷卻交易日", value=0, min_value=0, max_value=20, step=1))
 
-        if s["pos"]:
-            st.info(f"🟢 模擬持有中（{s['ent_label']}，{s['since']} 進場）")
+            b1, b2 = st.columns(2)
+            allow_short_below = b1.checkbox("❄️ 大盤年線下允許死叉放空 / 反手空", value=True)
+            allow_long_below = b2.checkbox("🔥 大盤年線下允許金叉反彈做多", value=False)
+
+        s = simulate(
+            df, idx_df, intra,
+            fast_n=fast_n, slow_n=slow_n, ann_n=ann_n,
+            sl_long=sl_long, sl_short=sl_short,
+            allow_short_below=allow_short_below,
+            allow_long_below=allow_long_below,
+            cool=cool,
+        )
+        if not s:
+            st.error("對齊後資料不足，無法計算策略狀態。")
+            return
+
+        above_ann = s["idx_close"] >= s["sa"]
+        m = st.columns(5)
+        m[0].metric("大盤最新收盤", f"{s['idx_close']:,.2f}", f"{(s['idx_close'] / s['idx_prev'] - 1) * 100:+.2f}%")
+        m[1].metric(f"大盤年線位階 (SMA{ann_n})", "年線之上（偏多）" if above_ann else "年線之下（偏空）", f"{(s['idx_close'] / s['sa'] - 1) * 100:+.2f}%")
+        m[2].metric(f"大盤 EMA{fast_n} / EMA{slow_n}", f"{s['ef']:,.1f} / {s['es']:,.1f}", "多頭排列" if s["ef"] > s["es"] else "空頭排列", delta_color="off")
+        m[3].metric(f"大盤 SMA{ann_n}", f"{s['sa']:,.2f}")
+        m[4].metric("00631L 最新價", f"{s['etf_last']:,.2f}", f"{(s['etf_last'] / s['etf_prev'] - 1) * 100:+.2f}%")
+
+        cross_pt, how = entry_plan(s, fast_n, slow_n, allow_short_below, allow_long_below)
+
+        if s["pos"] != 0:
+            is_long = s["pos"] > 0
+            ret_now = (s["etf_last"] / s["ep"] - 1.0) * 100.0 if is_long else (1.0 - s["etf_last"] / s["ep"]) * 100.0
+            st.info(f"{'🔥 模擬多單持有中' if is_long else '❄️ 模擬空單持有中'}（{s['ent_label']}，{s['since']} 開盤進場）")
             k = st.columns(3)
-            k[0].metric("持有成本", f"{s['ep']:,.2f}", f"{(last / s['ep'] - 1) * 100:+.2f}%")
-
-            if s["reg"] == 1:
-                sl_p = s["ep"] * (1.0 - sl1)
-                tp_p = s["ep"] * (1.0 + tp1)
-                k[1].metric("弱勢觸價停損", f"{sl_p:,.2f}", f"{(sl_p / s['ep'] - 1) * 100:+.2f}%")
-                k[2].metric("弱勢觸價停利", f"{tp_p:,.2f}", f"{(tp_p / s['ep'] - 1) * 100:+.2f}%")
+            k[0].metric("00631L 持有成本", f"{s['ep']:,.2f}", f"{ret_now:+.2f}%")
+            sl_rate = sl_long if is_long else sl_short
+            if sl_rate > 0:
+                sl_px = s["ep"] * (1.0 - sl_rate) if is_long else s["ep"] * (1.0 + sl_rate)
+                k[1].metric("00631L 硬停損價", f"{sl_px:,.2f}", f"{(-sl_rate * 100):+.2f}%", delta_color="off")
             else:
-                sl_p = s["ep"] * (1.0 - sl)
-                ma_tp = s["m5"] * xm
-                k[1].metric("強勢觸價停損 (<成本)", f"{sl_p:,.2f}", f"{(sl_p / s['ep'] - 1) * 100:+.2f}%")
-                if ma_tp > s["ep"]:
-                    k[2].metric(
-                        f"強勢均線停利 (5MA×{xm:g})",
-                        f"{ma_tp:,.2f}",
-                        f"{(ma_tp / s['ep'] - 1) * 100:+.2f}%（已高於成本，跌破即停利）",
-                    )
-                else:
-                    k[2].metric(
-                        f"強勢均線停利 (5MA×{xm:g})",
-                        f"{ma_tp:,.2f}（未啟動）",
-                        f"需 > 成本 {s['ep']:,.2f} 才會啟動均線停利",
-                        delta_color="off",
-                    )
+                k[1].metric("00631L 硬停損價", "未啟用", "依大盤均線出場", delta_color="off")
+            k[2].metric(
+                f"大盤明日{'死叉' if is_long else '金叉'}臨界點",
+                f"{cross_pt:,.2f}" if cross_pt else "—",
+                f"{(cross_pt / s['idx_close'] - 1) * 100:+.2f}% vs 大盤收盤" if cross_pt else "",
+                delta_color="off",
+            )
+            st.caption(f"📌 次日觀察：{how}")
         else:
-            ent, stop, tp, how = entry_plan(df, s, em, xm, sl, tp1, sl1)
             if s["cd"]:
-                days, skipped, ok = future_trading_days(df.index[-1].date(), s["cd"] + 1)
+                days, skipped, ok = future_trading_days(s["last_date"], s["cd"] + 1)
                 msg = (
                     f"⏳ 冷卻中，還需 {s['cd']} 個交易日｜冷卻結束：{fmt_d(days[s['cd'] - 1])} "
-                    f"最早可再進場：{fmt_d(days[s['cd']])}（冷卻結束後參考下列價位）"
+                    f"最早可再進場：{fmt_d(days[s['cd']])}"
                 )
                 if skipped:
                     msg += "\n\n已排除休市日：" + "、".join(f"{fmt_d(k)} {v}" for k, v in skipped.items())
-                if not ok:
-                    msg += "\n\n⚠️ 無法連接證交所 OpenAPI 獲取休假資料，目前只排除週末，遇到國定假日請自行順延。"
                 st.info(msg)
             else:
                 st.info(f"⚪ 空手：{how}")
-            if ent:
-                if s["cd"]:
-                    st.caption(how)
-                over_limit = ent > (last * 1.20)
-                ent_label = "合理進場價（已超越當日的漲停價格）" if over_limit else "合理進場價"
-                ent_delta = f"{(ent / last - 1) * 100:+.2f}% vs 現價" + ("｜已超越當日的漲停價格" if over_limit else "")
-                k = st.columns(3)
-                k[0].metric(ent_label, f"{ent:,.2f}", ent_delta, delta_color="off")
-                k[1].metric("觸價停損價 (<成本)", f"{stop:,.2f}", f"{(stop / ent - 1) * 100:+.2f}%", delta_color="off")
-                k[2].metric(
-                    "停利機制",
-                    f"{tp:,.2f}" if tp else f"均線停利（5MA×{xm:g} > 成本後啟動）",
-                    f"{(tp / ent - 1) * 100:+.2f}%" if tp else f"價格 > 成本 且 ≤ 前日5MA×{xm:g} 觸發",
-                    delta_color="off",
-                )
+            k = st.columns(3)
+            k[0].metric(
+                f"大盤明日 EMA{fast_n}/EMA{slow_n} 交叉點",
+                f"{cross_pt:,.2f}" if cross_pt else "—",
+                f"{(cross_pt / s['idx_close'] - 1) * 100:+.2f}% vs 大盤收盤" if cross_pt else "",
+                delta_color="off",
+            )
+            k[1].metric(f"大盤年線分界 (SMA{ann_n})", f"{s['sa']:,.2f}", f"{(s['sa'] / s['idx_close'] - 1) * 100:+.2f}% vs 大盤收盤", delta_color="off")
+            k[2].metric("執行標的與進場方式", "00631L 次日開盤", "依前一日大盤收盤訊號執行", delta_color="off")
 
     st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
     with st.container(key="chart_card_s"):
@@ -1679,13 +1761,12 @@ def strategy_page():
                 components.html(intraday_html(d, prev_close(df, d), h=390, step=300, floor=0.5, dec=2, mm=0.01), height=400)
         else:
             components.html(daily_html(df, h=390, is_amount=False), height=400)
+
     if s["trades"]:
         st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
         with st.container(key="trade_card"):
-            st.markdown("<div class='fl-h'>最近 5 筆模擬交易</div>", unsafe_allow_html=True)
-            st.dataframe(pd.DataFrame(s["trades"][-5:][::-1]), hide_index=True, use_container_width=True)
-
-# ───────────────────────── 頁面三：匯率 (USD/TWD & 外資期貨空單) ─────────────────────────
+            st.markdown(f"<div class='fl-h'>最近 10 筆模擬交易<small>共累積 {len(s['trades'])} 筆（大盤訊號 → 00631L 執行）</small></div>", unsafe_allow_html=True)
+            st.dataframe(pd.DataFrame(s["trades"][-10:][::-1]), hide_index=True, use_container_width=True)
 def fx_page():
     daily = load_daily(FX_TICKER)
     with st.container(key="chart_card_fx"):
