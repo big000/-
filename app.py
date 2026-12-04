@@ -1,4 +1,4 @@
-import os, io, csv, json, time, re, math
+import os, io, csv, json, time, re, math, unicodedata
 
 import urllib.parse
 
@@ -2111,7 +2111,7 @@ BASE = LW + (
 
     '<style>html,body{margin:0;background:#000;font-family:-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif}'
 
-    '#w{position:relative}#cv{position:absolute;left:0;top:0;pointer-events:none}'
+    '#w{position:relative;min-height:260px}#c{width:100%}#cv{position:absolute;left:0;top:0;pointer-events:none}'
 
     '#lg{position:absolute;left:12px;top:8px;z-index:5;font-size:12px;line-height:1.6;color:#cfcfd8;pointer-events:none;text-shadow:0 0 5px #000;max-width:52%}'
 
@@ -2119,13 +2119,13 @@ BASE = LW + (
 
     '#status.status-live{border-color:rgba(34,197,94,.65);color:#86efac}#status.status-pending{border-color:rgba(250,204,21,.5);color:#fde68a}#status.status-off{border-color:#52525b;color:#d4d4d8}'
 
-    '#measureToolbar{display:none;position:absolute;right:12px;top:42px;z-index:8;gap:6px;align-items:center}'
+    '#measureToolbar{display:none;position:absolute;right:12px;top:76px;z-index:8;gap:6px;align-items:center}'
 
     '#measureToolbar button{border:1px solid #626273;background:rgba(24,24,32,.96);color:#f8fafc;border-radius:7px;padding:5px 9px;font-size:11px;font-weight:800;cursor:pointer}'
 
     '#measureToolbar button.active{background:#fbbf24;color:#171717;border-color:#fbbf24}'
 
-    '#measureResult{display:none;position:absolute;right:12px;top:78px;z-index:8;max-width:310px;background:rgba(17,17,24,.96);border:1px solid #55556a;border-radius:8px;padding:8px 10px;color:#f8fafc;font-size:11px;line-height:1.55;pointer-events:none}'
+    '#measureResult{display:none;position:absolute;right:12px;top:112px;z-index:8;max-width:310px;background:rgba(17,17,24,.96);border:1px solid #55556a;border-radius:8px;padding:8px 10px;color:#f8fafc;font-size:11px;line-height:1.55;pointer-events:none}'
 
     '#trendToolbar{position:absolute;left:12px;top:42px;z-index:10;display:flex;gap:5px;align-items:center}'
 
@@ -2134,6 +2134,9 @@ BASE = LW + (
     '#trendToolbar button.active{background:#fbbf24;color:#171717;border-color:#fbbf24}'
 
     '#trendToolbar button:disabled{opacity:.35;cursor:not-allowed}'
+    '#chartSizeToolbar{display:none;position:absolute;right:12px;top:42px;z-index:9;gap:4px;align-items:center;padding:3px 5px;border:1px solid #3d3d4a;border-radius:8px;background:rgba(15,15,20,.9)}'
+    '#chartSizeToolbar button{border:1px solid #626273;background:#24242d;color:#f8fafc;border-radius:5px;padding:3px 8px;font-size:11px;font-weight:800;cursor:pointer}'
+    '#chartSizeValue{min-width:42px;text-align:center;color:#fbbf24;font-size:10px;font-weight:800}'
 
     '#trendHint{font-size:10px;color:#fde68a;background:rgba(17,17,24,.9);padding:4px 6px;border-radius:5px;max-width:250px}'
 
@@ -2149,7 +2152,7 @@ BASE = LW + (
 
     '.trend-delete-text{fill:#fff;font-size:11px;font-weight:900;text-anchor:middle;dominant-baseline:central;pointer-events:none}'
 
-    '</style><div id="w"><div id="c"></div><canvas id="cv"></canvas><div id="lg"></div><div id="status"></div><div id="measureToolbar"><button id="measureToggle">📏 測量K棒</button><button id="measureReset">重設</button></div><div id="measureResult"></div><div id="trendToolbar"><button id="trendToggle">／ 趨勢線</button><button id="trendClear" disabled>清除線段</button><span id="trendHint">可畫線、拖曳端點或整條移動</span></div><svg id="trendLayer"></svg></div><script>'
+    '</style><div id="w"><div id="c"></div><canvas id="cv"></canvas><div id="lg"></div><div id="status"></div><div id="chartSizeToolbar"><button id="chartHeightDown" title="縮小圖表高度">−</button><span id="chartSizeValue">__H__px</span><button id="chartHeightUp" title="放大圖表高度">＋</button></div><div id="measureToolbar"><button id="measureToggle">📏 測量K棒</button><button id="measureReset">重設</button></div><div id="measureResult"></div><div id="trendToolbar"><button id="trendToggle">／ 趨勢線</button><button id="trendClear" disabled>清除線段</button><span id="trendHint">可畫線、拖曳端點或整條移動</span></div><svg id="trendLayer"></svg></div><script>'
 
     'const UP="#ff4d5a",DN="#22c55e",H=__H__,el=document.getElementById("c"),lg=document.getElementById("lg"),D=__DATA__;'
 
@@ -2159,7 +2162,9 @@ BASE = LW + (
 
     'const fmtAmt=v=>v>=1e12?(v/1e12).toFixed(2)+"兆":Math.round(v/1e8).toLocaleString("en")+"億";'
 
-    'const mk=o=>LightweightCharts.createChart(el,Object.assign({width:el.clientWidth,height:H,'
+    'let chart,chartHeight=H;el.style.height=H+"px";document.getElementById("w").style.height=H+"px";'
+
+    'const mk=o=>LightweightCharts.createChart(el,Object.assign({width:el.clientWidth,height:chartHeight,'
 
     'layout:{background:{color:"#000"},textColor:"#9a9aa6",fontSize:11},'
 
@@ -2171,11 +2176,21 @@ BASE = LW + (
 
     'horzLine:{style:2,width:1,color:"rgba(255,255,255,.4)",labelBackgroundColor:"#3b3b46"}},'
 
-    'rightPriceScale:{borderColor:"#1f1f26"}},o));'
+    'handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:true},'
+
+    'handleScale:{mouseWheel:true,pinch:true,axisPressedMouseMove:{time:true,price:true},axisDoubleClickReset:true},'
+
+    'rightPriceScale:{borderColor:"#1f1f26",autoScale:true,alignLabels:true,scaleMargins:{top:.08,bottom:.08}},'
+
+    'timeScale:{borderColor:"#1f1f26",rightOffset:3,fixLeftEdge:false,fixRightEdge:false,lockVisibleTimeRangeOnResize:false}},o));'
 
     'const tkey=t=>typeof t==="string"?t:(t&&t.year?t.year+"-"+pad(t.month)+"-"+pad(t.day):t);'
 
-    'let chart;addEventListener("resize",()=>{chart.applyOptions({width:el.clientWidth});window.redraw&&redraw()});'
+    'const sizeVal=document.getElementById("chartSizeValue");function setChartHeight(v){chartHeight=Math.max(320,Math.min(520,v));document.getElementById("w").style.height=chartHeight+"px";el.style.height=chartHeight+"px";if(sizeVal)sizeVal.textContent=chartHeight+"px";if(chart)chart.applyOptions({width:el.clientWidth,height:chartHeight});requestAnimationFrame(()=>{window.redraw&&redraw();const svg=document.getElementById("trendLayer");if(svg)svg.dispatchEvent(new Event("chartresize"));});}'
+
+    'document.getElementById("chartHeightDown").addEventListener("click",()=>setChartHeight(chartHeight-25));document.getElementById("chartHeightUp").addEventListener("click",()=>setChartHeight(chartHeight+25));'
+
+    'let _resizeTimer;addEventListener("resize",()=>{clearTimeout(_resizeTimer);_resizeTimer=setTimeout(()=>{if(chart)chart.applyOptions({width:el.clientWidth,height:chartHeight});window.redraw&&redraw();},40)});'
 
 )
 
@@ -2218,7 +2233,7 @@ TREND_DRAW_JS = r"""(function initTrendDrawing() {
     const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
     svg.setAttribute('width', w); svg.setAttribute('height', h);
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-    svg.style.pointerEvents = 'auto';
+    svg.style.pointerEvents = active ? 'auto' : 'none';
     let out = active ? `<rect x="0" y="0" width="${w}" height="${h}" fill="transparent" pointer-events="all"/>` : '';
     for (const item of drawings) {
       const c = coords(item); if (!c) continue;
@@ -2315,13 +2330,14 @@ TREND_DRAW_JS = r"""(function initTrendDrawing() {
   });
   chart.timeScale().subscribeVisibleLogicalRangeChange(render);
   window.addEventListener('resize', () => requestAnimationFrame(render));
+  svg.addEventListener('chartresize', () => requestAnimationFrame(render));
   render();
 })();"""
 
 
 DAILY_JS = (
 
-    'chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
+    'document.getElementById("chartSizeToolbar").style.display="flex";chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
 
     'const cs=chart.addCandlestickSeries({upColor:UP,downColor:DN,borderUpColor:UP,borderDownColor:DN,wickUpColor:UP,wickDownColor:DN});'
 
@@ -2359,7 +2375,7 @@ DAILY_JS = (
 
     'const idx={};D.k.forEach((b,i)=>idx[b.time]=i);'
 
-    'function show(t){const i=(t in idx)?idx[t]:n-1,b=D.k[i],p=i?D.k[i-1].close:b.open,ch=b.close-p,pc=ch/p*100,c=ch>=0?UP:DN,s=ch>=0?"+":"";'
+    'function show(t,hoverBar){const i=(t in idx)?idx[t]:n-1,base=D.k[i],b=hoverBar?Object.assign({},base,hoverBar):base,p=i?D.k[i-1].close:b.open,ch=b.close-p,pc=p?ch/p*100:0,c=ch>=0?UP:DN,s=ch>=0?"+":"";'
 
     'const vStr=D.isAmt?("成交金額 "+fmtAmt(D.v[i])):("量 "+big(D.v[i]));'
 
@@ -2367,7 +2383,7 @@ DAILY_JS = (
 
     'Object.keys(C).map(k=>`<span style="color:${C[k]}">MA${k} ${D.m[k][i]==null?"--":f2(D.m[k][i])}</span>`).join(" ")}'
 
-    'chart.subscribeCrosshairMove(q=>show(tkey(q.time)));show();</script>'
+    'chart.subscribeCrosshairMove(q=>{if(!q||!q.time)return;const tk=tkey(q.time),bar=q.seriesData&&q.seriesData.get(cs);if(tk in idx)show(tk,bar||null)});show();</script>'
 
 )
 
@@ -2375,7 +2391,7 @@ DAILY_JS = (
 
 DAILY_LINE_JS = (
 
-    'chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
+    'document.getElementById("chartSizeToolbar").style.display="flex";chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
 
     'const ls=chart.addAreaSeries({lineColor:"#60a5fa",topColor:"rgba(96,165,250,.28)",bottomColor:"rgba(96,165,250,.02)",lineWidth:2,priceLineVisible:true,lastValueVisible:true});'
 
@@ -3270,7 +3286,7 @@ def market_page():
 
             latest_intraday = load_intraday()
             daily_display = _merge_latest_intraday_into_daily(daily, latest_intraday, min_bars=1, update_volume=False)
-            components.html(daily_html(daily_display, h=390, n=600, is_amount=True), height=400)
+            components.html(daily_html(daily_display, h=480, n=600, is_amount=True), height=520)
 
 
 
@@ -4081,7 +4097,7 @@ def strategy_page():
 
         else:
 
-            components.html(daily_html(df, h=390, n=600, is_amount=False, markers=strat_markers), height=400)
+            components.html(daily_html(df, h=480, n=600, is_amount=False, markers=strat_markers), height=520)
 
 
 
@@ -4139,7 +4155,7 @@ def fx_page():
 
         else:
 
-            components.html(daily_line_html(daily, h=390, n=600), height=400)
+            components.html(daily_line_html(daily, h=480, n=600), height=520)
 
 
 
@@ -4758,31 +4774,111 @@ def _score_news_impact(title_txt, base_weight, pub_dt, ref_dt, is_paywall):
 
 
 
-def _title_bigrams(t):
+NEWS_ENTITY_GROUPS = (
+    ("new_life", ("新壽", "新光人壽", "新光壽")),
+    ("tsmc", ("台積電", "台積", "TSMC", "2330")),
+    ("nvidia", ("輝達", "NVIDIA", "NVDA", "黃仁勳")),
+    ("foxconn", ("鴻海", "富士康", "2317")),
+    ("fed", ("聯準會", "Fed", "鮑爾", "Powell")),
+    ("trump", ("川普", "特朗普", "Trump")),
+)
 
-    clean = re.sub(r"[^\w\u4e00-\u9fff]", "", t.lower())
+NEWS_EVENT_GROUPS = (
+    ("cyber_access", ("異常存取", "異常登入", "未授權存取", "撞庫", "遭駭", "駭客入侵", "帳號遭盜")),
+    ("policy_doc", ("電子保單", "保單專區", "保單下載", "保單系統")),
+    ("data_leak", ("個資外洩", "資料外洩", "個資遭竊", "資料遭竊")),
+    ("earnings", ("財報", "營收", "獲利", "EPS", "每股盈餘")),
+    ("guidance", ("展望", "財測", "下修展望", "上修展望")),
+    ("rate_decision", ("升息", "降息", "利率決策", "維持利率")),
+    ("tariff", ("關稅", "加徵關稅", "豁免關稅", "貿易戰")),
+    ("export_control", ("出口管制", "晶片禁令", "出口禁令")),
+    ("earthquake", ("地震", "強震", "餘震")),
+    ("war", ("空襲", "軍事衝突", "開戰", "停火", "戰事")),
+    ("short_selling", ("限空令", "禁空令", "平盤以下不得放空")),
+)
 
-    if len(clean) < 2:
+NEWS_HEADLINE_NOISE = (
+    "今天", "昨日", "今早", "最新消息", "最新報導", "快訊", "市場關注",
+    "表示", "指出", "透露", "宣布", "受影響", "多人受影響", "引發關注",
+    "金管會", "證交所", "央行", "立法院", "行政院",
+)
 
-        return {clean}
 
-    return {clean[i:i + 2] for i in range(len(clean) - 1)}
+def _normalize_event_title(title):
+    t = unicodedata.normalize("NFKC", str(title or "")).lower()
+    t = t.replace("新光人壽", "新壽").replace("新光壽", "新壽")
+    t = t.replace("電子保單專區", "電子保單").replace("保單下載系統", "電子保單系統")
+    t = t.replace("遭異常存取", "異常存取").replace("出現異常存取", "異常存取")
+    return re.sub(r"\s+", "", t)
 
+
+def _news_char_ngrams(title, n):
+    t = _normalize_event_title(title)
+    for noise in NEWS_HEADLINE_NOISE:
+        t = t.replace(noise.lower(), "")
+    out = set()
+    for run in re.findall(r"[\u4e00-\u9fff]+|[a-z0-9]+", t):
+        if len(run) >= n:
+            out.update(run[i:i+n] for i in range(len(run)-n+1))
+    return out
+
+
+def _news_concept_hits(title, groups):
+    t = _normalize_event_title(title)
+    return {key for key, aliases in groups if any(alias.lower() in t for alias in aliases)}
+
+
+def _news_entity_hits(title):
+    t = _normalize_event_title(title)
+    hits = _news_concept_hits(t, NEWS_ENTITY_GROUPS)
+    for code, aliases in TW50_CONSTITUENTS.items():
+        if code.lower() in t or any(str(alias).lower() in t for alias in aliases):
+            hits.add("tw50:" + code)
+    return hits
 
 
 def _is_similar_event(title_a, title_b, threshold=0.42):
-
-    ba, bb = _title_bigrams(title_a), _title_bigrams(title_b)
-
-    if not ba or not bb:
-
+    """依公司／事件／數字錨點與標題片語重疊，辨識不同寫法的同一新聞事件。"""
+    if not title_a or not title_b:
         return False
 
-    inter = len(ba & bb)
+    a = _normalize_event_title(title_a)
+    b = _normalize_event_title(title_b)
+    if a == b:
+        return True
 
-    union = len(ba | bb)
+    entities_a, entities_b = _news_entity_hits(a), _news_entity_hits(b)
+    events_a, events_b = _news_concept_hits(a, NEWS_EVENT_GROUPS), _news_concept_hits(b, NEWS_EVENT_GROUPS)
+    shared_entities = entities_a & entities_b
+    shared_events = events_a & events_b
+    nums_a = set(re.findall(r"\d+(?:\.\d+)?", a))
+    nums_b = set(re.findall(r"\d+(?:\.\d+)?", b))
 
-    return (inter / union) >= threshold if union else False
+    # 同一組織、同一類事件，且出現相同數字，通常代表同一事件的不同標題。
+    if shared_entities and shared_events and (len(shared_events) >= 2 or bool(nums_a & nums_b)):
+        return True
+
+    a2, b2 = _news_char_ngrams(a, 2), _news_char_ngrams(b, 2)
+    a3, b3 = _news_char_ngrams(a, 3), _news_char_ngrams(b, 3)
+    a4, b4 = _news_char_ngrams(a, 4), _news_char_ngrams(b, 4)
+    if not a2 or not b2:
+        return False
+
+    inter2, inter3, inter4 = a2 & b2, a3 & b3, a4 & b4
+    union2 = a2 | b2
+    jaccard2 = len(inter2) / len(union2) if union2 else 0.0
+    overlap2 = len(inter2) / min(len(a2), len(b2)) if min(len(a2), len(b2)) else 0.0
+
+    # 標題長短不一時，使用較短標題的覆蓋率，避免附加背景句稀釋相似度。
+    if len(inter4) >= 2 and overlap2 >= 0.48:
+        return True
+    if len(inter3) >= 5 and overlap2 >= 0.56:
+        return True
+    if jaccard2 >= threshold:
+        return True
+    if shared_entities and len(inter3) >= 3 and overlap2 >= 0.42:
+        return True
+    return False
 
 
 
@@ -4830,7 +4926,7 @@ def _match_tw50_company(title_txt):
 
 @st.cache_data(ttl=900, show_spinner=False)
 
-def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
+def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT, dedup_version="event-v2"):
 
     start_dt = datetime.fromisoformat(start_iso)
 
@@ -4849,6 +4945,7 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
     raw_candidates = []
 
     seen_titles = set()
+    seen_urls = set()
 
     headers = {"User-Agent": "Mozilla/5.0"}
 
@@ -4905,6 +5002,7 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
                         score += 4.0
 
                     seen_titles.add(title)
+                    seen_urls.add(url)
 
                     raw_candidates.append({
 
@@ -5037,9 +5135,10 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
 
             for item in fut.result():
 
-                if item["title"] not in seen_titles:
+                if item["title"] not in seen_titles and item["url"] not in seen_urls:
 
                     seen_titles.add(item["title"])
+                    seen_urls.add(item["url"])
 
                     raw_candidates.append(item)
 
@@ -5103,7 +5202,7 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
 
                 continue
 
-            if any(_is_similar_event(cand["title"], s["title"], threshold=0.6) for s in selected):
+            if any(_is_similar_event(cand["title"], s["title"], threshold=0.42) for s in selected):
 
                 continue
 
@@ -5929,6 +6028,8 @@ def briefing_page():
             news_end_dt.isoformat(),
 
             max_count=MAX_NEWS_COUNT,
+
+            dedup_version="event-v2",
 
         )
 
