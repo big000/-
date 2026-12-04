@@ -2143,27 +2143,29 @@ BASE = LW + (
 
     '#lg{position:absolute;left:12px;top:8px;z-index:5;font-size:13px;line-height:1.7;color:#cfcfd8;pointer-events:none;text-shadow:0 0 5px #000;max-width:52%}'
 
-    '#status{position:absolute;right:76px;top:8px;z-index:7;padding:5px 9px;border-radius:7px;background:rgba(25,25,32,.94);border:1px solid #454552;color:#e5e7eb;font-size:11px;font-weight:800;max-width:min(48%,520px);text-align:right;line-height:1.35;pointer-events:none;white-space:normal;box-sizing:border-box}'
+    '#chartTools{position:absolute;top:8px;right:84px;z-index:12;display:flex;align-items:center;justify-content:flex-end;gap:7px;max-width:calc(100% - 108px);flex-wrap:wrap;box-sizing:border-box}'
+
+    '#status{position:absolute;right:84px;top:46px;z-index:7;padding:5px 9px;border-radius:7px;background:rgba(25,25,32,.94);border:1px solid #454552;color:#e5e7eb;font-size:11px;font-weight:800;max-width:min(44%,520px);text-align:right;line-height:1.35;pointer-events:none;white-space:normal;box-sizing:border-box}'
 
     '#status.status-live{border-color:rgba(34,197,94,.65);color:#86efac}#status.status-pending{border-color:rgba(250,204,21,.5);color:#fde68a}#status.status-off{border-color:#52525b;color:#d4d4d8}'
 
-    '#measureToolbar{display:none;position:absolute;right:12px;top:76px;z-index:8;gap:6px;align-items:center}'
+    '#measureToolbar,#trendToolbar{position:static;display:flex;gap:6px;align-items:center;flex:0 0 auto;min-width:0}'
 
-    '#measureToolbar button{border:1px solid #626273;background:rgba(24,24,32,.96);color:#f8fafc;border-radius:7px;padding:5px 9px;font-size:11px;font-weight:800;cursor:pointer}'
+    '#measureToolbar{display:none}'
 
-    '#measureToolbar button.active{background:#fbbf24;color:#171717;border-color:#fbbf24}'
+    '#measureToolbar button,#trendToolbar button{height:30px;box-sizing:border-box;border:1px solid #626273;background:rgba(24,24,32,.96);color:#f8fafc;border-radius:7px;padding:0 10px;font-size:11px;font-weight:800;white-space:nowrap;cursor:pointer}'
 
-    '#measureResult{display:none;position:absolute;right:12px;top:112px;z-index:8;max-width:310px;background:rgba(17,17,24,.96);border:1px solid #55556a;border-radius:8px;padding:8px 10px;color:#f8fafc;font-size:11px;line-height:1.55;pointer-events:none}'
-
-    '#trendToolbar{position:absolute;left:12px;top:76px;z-index:10;display:flex;gap:5px;align-items:center}'
-
-    '#trendToolbar button{border:1px solid #626273;background:rgba(24,24,32,.96);color:#f8fafc;border-radius:7px;padding:6px 9px;font-size:12px;font-weight:800;cursor:pointer}'
-
-    '#trendToolbar button.active{background:#fbbf24;color:#171717;border-color:#fbbf24}'
+    '#measureToolbar button.active,#trendToolbar button.active{background:#fbbf24;color:#171717;border-color:#fbbf24}'
 
     '#trendToolbar button:disabled{opacity:.35;cursor:not-allowed}'
 
-    '#trendHint{font-size:11px;color:#fde68a;background:rgba(17,17,24,.9);padding:4px 6px;border-radius:5px;max-width:250px}'
+    '#trendClear:disabled{display:none}'
+
+    '#trendHint{display:none}'
+
+    '#measureResult{display:none;position:absolute;right:84px;top:46px;z-index:8;max-width:min(310px,44%);background:rgba(17,17,24,.96);border:1px solid #55556a;border-radius:8px;padding:8px 10px;color:#f8fafc;font-size:11px;line-height:1.55;pointer-events:none;box-sizing:border-box}'
+
+    '@media(max-width:700px){#chartTools{right:70px;max-width:calc(100% - 82px);gap:4px}#measureToolbar button,#trendToolbar button{height:28px;padding:0 7px;font-size:10px}#status,#measureResult{right:70px;max-width:calc(100% - 90px)}}'
 
     '#trendLayer{position:absolute;left:0;top:0;z-index:6;overflow:visible;pointer-events:none}'
 
@@ -2177,7 +2179,7 @@ BASE = LW + (
 
     '.trend-delete-text{fill:#fff;font-size:11px;font-weight:900;text-anchor:middle;dominant-baseline:central;pointer-events:none}'
 
-    '</style><div id="w"><div id="c"></div><canvas id="cv"></canvas><div id="lg"></div><div id="status"></div><div id="measureToolbar"><button id="measureToggle">📏 測量K棒</button><button id="measureReset">重設</button></div><div id="measureResult"></div><div id="trendToolbar"><button id="trendToggle">／ 趨勢線</button><button id="trendClear" disabled>清除線段</button><span id="trendHint">可畫線、拖曳端點或整條移動</span></div><svg id="trendLayer"></svg></div><script>'
+    '</style><div id="w"><div id="c"></div><canvas id="cv"></canvas><div id="lg"></div><div id="status"></div><div id="chartTools"><div id="trendToolbar"><button id="trendToggle" title="兩點畫趨勢線，可拖曳整條線或端點">／ 趨勢線</button><button id="trendClear" disabled>清除線段</button><span id="trendHint">可畫線、拖曳端點或整條移動</span></div><div id="measureToolbar"><button id="measureToggle" title="點選兩根 K 棒比較價格與漲跌幅">📏 測量K棒</button><button id="measureReset">重設</button></div></div><div id="measureResult"></div><svg id="trendLayer"></svg></div><script>'
 
     'const UP="#ff4d5a",DN="#22c55e",H=__H__,el=document.getElementById("c"),lg=document.getElementById("lg"),D=__DATA__;'
 
