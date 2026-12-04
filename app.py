@@ -3784,45 +3784,43 @@ def fx_page():
 
             st.warning("目前無法取得期交所外資台指期未平倉資料。")
 
-
-
 # ───────────────────────── 頁面四：晨會與一鍵問問 AI ─────────────────────────
 
 @st.cache_data(ttl=900, show_spinner=False)
 
 def fetch_taifex_oi_and_pcr_for_date(ymd):
 
-    fx_days = last_10_taifex_fx_oi()
+fx_days = last_10_taifex_fx_oi()
 
-    sub = [x for x in fx_days if x["ymd"] <= ymd and x.get("net_short") is not None]
+sub = [x for x in fx_days if x["ymd"] <= ymd and x.get("net_short") is not None]
 
-    if sub:
+if sub:
 
-        last_item = sub[-1]
+last_item = sub[-1]
 
-        chg = int(last_item.get("chg", 0) or 0)
+chg = int(last_item.get("chg", 0) or 0)
 
-        s5 = sum(int(x.get("chg", 0) or 0) for x in sub[-5:])
+s5 = sum(int(x.get("chg", 0) or 0) for x in sub[-5:])
 
-        return {
+return {
 
-            "fx_oi_ok": True,
+"fx_oi_ok": True,
 
-            "net_short": last_item["net_short"],
+"net_short": last_item["net_short"],
 
-            "chg": chg,
+"chg": chg,
 
-            "s5": s5,
+"s5": s5,
 
-            "fx_label": f"未平倉淨空單 {last_item['net_short']:,d} 口｜今日變化量 {chg:+,d} 口（近 5 日累積 {s5:+,d} 口）",
+"fx_label": f"未平倉淨空單 {last_item['net_short']:,d} 口｜今日變化量 {chg:+,d} 口（近 5 日累積 {s5:+,d} 口）",
 
-            "pcr_ok": False,
+"pcr_ok": False,
 
-            "pcr_label": "未取得",
+"pcr_label": "未取得",
 
-        }
+}
 
-    return {"fx_oi_ok": False, "fx_label": "未取得", "pcr_ok": False, "pcr_label": "未取得"}
+return {"fx_oi_ok": False, "fx_label": "未取得", "pcr_ok": False, "pcr_label": "未取得"}
 
 
 
@@ -3830,461 +3828,461 @@ def fetch_taifex_oi_and_pcr_for_date(ymd):
 
 def fetch_overnight_us_market(upto_date):
 
-    tickers = {
+tickers = {
 
-        "sox": "^SOX",
+"sox": "^SOX",
 
-        "tsm": "TSM",
+"tsm": "TSM",
 
-        "nvda": "NVDA",
+"nvda": "NVDA",
 
-        "sp": "^GSPC",
+"sp": "^GSPC",
 
-        "vix": "^VIX",
+"vix": "^VIX",
 
-        "tnx": "^TNX",
+"tnx": "^TNX",
 
-        "fx": "TWD=X",
+"fx": "TWD=X",
 
-    }
+}
 
-    res = {
+res = {
 
-        "sox_close": 0.0, "sox_pct": 0.0,
+"sox_close": 0.0, "sox_pct": 0.0,
 
-        "tsm_close": 0.0, "tsm_pct": 0.0,
+"tsm_close": 0.0, "tsm_pct": 0.0,
 
-        "nvda_close": 0.0, "nvda_pct": 0.0,
+"nvda_close": 0.0, "nvda_pct": 0.0,
 
-        "sp_close": 0.0, "sp_pct": 0.0,
+"sp_close": 0.0, "sp_pct": 0.0,
 
-        "vix_close": 0.0, "vix_pct": 0.0,
+"vix_close": 0.0, "vix_pct": 0.0,
 
-        "tnx_close": 0.0, "tnx_pct": 0.0,
+"tnx_close": 0.0, "tnx_pct": 0.0,
 
-        "fx_close": 32.0, "fx_chg": 0.0, "fx_pct": 0.0,
+"fx_close": 32.0, "fx_chg": 0.0, "fx_pct": 0.0,
 
-    }
+}
 
-    for k, sym in tickers.items():
+for k, sym in tickers.items():
 
-        try:
+try:
 
-            d = load_daily(sym, period="1mo")
+d = load_daily(sym, period="1mo")
 
-            if d.empty:
+if d.empty:
 
-                continue
+continue
 
-            dts = _index_dates(d)
+dts = _index_dates(d)
 
-            sub = d[dts <= upto_date] if k == "fx" else d[dts < upto_date]
+sub = d[dts <= upto_date] if k == "fx" else d[dts < upto_date]
 
-            if len(sub) < 2:
+if len(sub) < 2:
 
-                sub = d
+sub = d
 
-            c = float(sub["Close"].iloc[-1])
+c = float(sub["Close"].iloc[-1])
 
-            p = float(sub["Close"].iloc[-2]) if len(sub) >= 2 else c
+p = float(sub["Close"].iloc[-2]) if len(sub) >= 2 else c
 
-            if k == "fx" and abs(c - p) < 1e-4 and len(sub) >= 3:
+if k == "fx" and abs(c - p) < 1e-4 and len(sub) >= 3:
 
-                for prev_candidate in reversed(sub["Close"].iloc[:-1].values):
+for prev_candidate in reversed(sub["Close"].iloc[:-1].values):
 
-                    if abs(c - float(prev_candidate)) >= 1e-4:
+if abs(c - float(prev_candidate)) >= 1e-4:
 
-                        p = float(prev_candidate)
+p = float(prev_candidate)
 
-                        break
+break
 
-            pct = (c / p - 1.0) * 100.0 if p else 0.0
+pct = (c / p - 1.0) * 100.0 if p else 0.0
 
-            res[f"{k}_close"] = round(c, 2)
+res[f"{k}_close"] = round(c, 2)
 
-            res[f"{k}_pct"] = round(pct, 2)
+res[f"{k}_pct"] = round(pct, 2)
 
-            if k == "fx":
+if k == "fx":
 
-                res["fx_chg"] = round(c - p, 3)
+res["fx_chg"] = round(c - p, 3)
 
-        except Exception:
+except Exception:
 
-            continue
+continue
 
-    return res
+return res
 
 
 
 def get_schedule_state(tw_df):
 
-    now = datetime.now(TZ)
+now = datetime.now(TZ)
 
-    cur_d = now.date()
+cur_d = now.date()
 
-    dts = list(_index_dates(tw_df))
+dts = list(_index_dates(tw_df))
 
-    unique_dates = sorted(list(set(dts)), reverse=True)
+unique_dates = sorted(list(set(dts)), reverse=True)
 
-    is_trading, _ = is_tw_trading_day(cur_d)
-
-
-
-    if is_trading:
-
-        if cur_d not in unique_dates:
-
-            unique_dates.insert(0, cur_d)
-
-        if now.time() >= dtime(15, 0):
-
-            next_days, _, _ = future_trading_days(cur_d, 1)
-
-            if next_days and next_days[0] not in unique_dates:
-
-                unique_dates.insert(0, next_days[0])
-
-    else:
-
-        next_days, _, _ = future_trading_days(cur_d, 1)
-
-        if next_days and next_days[0] not in unique_dates:
-
-            unique_dates.insert(0, next_days[0])
+is_trading, _ = is_tw_trading_day(cur_d)
 
 
 
-    archive_dates = unique_dates[:MAX_ARCHIVE_DAYS]
+if is_trading:
 
-    has_live_meeting = cur_d in archive_dates
+if cur_d not in unique_dates:
 
+unique_dates.insert(0, cur_d)
 
+if now.time() >= dtime(15, 0):
 
-    if is_trading:
+next_days, _, _ = future_trading_days(cur_d, 1)
 
-        if now.time() < dtime(8, 30):
+if next_days and next_days[0] not in unique_dates:
 
-            banner_state = "waiting"
+unique_dates.insert(0, next_days[0])
 
-            banner_msg = f"⏳ 今日（{cur_d:%Y/%m/%d}）晨會將於 08:30 準時開始。目前時間：{now.strftime('%H:%M')}。"
+else:
 
-        else:
+next_days, _, _ = future_trading_days(cur_d, 1)
 
-            banner_state = "live"
+if next_days and next_days[0] not in unique_dates:
 
-            banner_msg = f"🟢 今日（{cur_d:%Y/%m/%d}）08:30 盤前晨會簡報已上線！"
-
-    else:
-
-        banner_state = "closed"
-
-        banner_msg = f"🔴 今日（{cur_d:%Y/%m/%d}）非台股交易日。顯示下一交易日（{archive_dates[0]:%Y/%m/%d}）的盤前晨會簡報。"
+unique_dates.insert(0, next_days[0])
 
 
 
-    return {
+archive_dates = unique_dates[:MAX_ARCHIVE_DAYS]
 
-        "archive_dates": archive_dates,
+has_live_meeting = cur_d in archive_dates
 
-        "now": now,
 
-        "cur_d": cur_d,
 
-        "has_live_meeting": has_live_meeting,
+if is_trading:
 
-        "banner_state": banner_state,
+if now.time() < dtime(8, 30):
 
-        "banner_msg": banner_msg,
+banner_state = "waiting"
 
-    }
+banner_msg = f"⏳ 今日（{cur_d:%Y/%m/%d}）晨會將於 08:30 準時開始。目前時間：{now.strftime('%H:%M')}。"
+
+else:
+
+banner_state = "live"
+
+banner_msg = f"🟢 今日（{cur_d:%Y/%m/%d}）08:30 盤前晨會簡報已上線！"
+
+else:
+
+banner_state = "closed"
+
+banner_msg = f"🔴 今日（{cur_d:%Y/%m/%d}）非台股交易日。顯示下一交易日（{archive_dates[0]:%Y/%m/%d}）的盤前晨會簡報。"
+
+
+
+return {
+
+"archive_dates": archive_dates,
+
+"now": now,
+
+"cur_d": cur_d,
+
+"has_live_meeting": has_live_meeting,
+
+"banner_state": banner_state,
+
+"banner_msg": banner_msg,
+
+}
 
 
 
 def compute_tech_fact_card(df_full, target_trade_date, label_name):
 
-    dts = _index_dates(df_full)
+dts = _index_dates(df_full)
 
-    now = datetime.now(TZ)
+now = datetime.now(TZ)
 
-    cur_d = now.date()
+cur_d = now.date()
 
 
 
-    mask = dts < target_trade_date
+mask = dts < target_trade_date
 
-    if now.time() < dtime(13, 35):
+if now.time() < dtime(13, 35):
 
-        mask = mask & (dts < cur_d)
+mask = mask & (dts < cur_d)
 
 
 
-    d = df_full[mask].copy()
+d = df_full[mask].copy()
 
-    if len(d) < 30:
+if len(d) < 30:
 
-        return None
+return None
 
 
 
-    for p in (5, 10, 20, 60, 240):
+for p in (5, 10, 20, 60, 240):
 
-        d[f"MA{p}"] = d["Close"].rolling(p).mean()
+d[f"MA{p}"] = d["Close"].rolling(p).mean()
 
-    d["VolMA5"] = d["Volume"].rolling(5).mean()
+d["VolMA5"] = d["Volume"].rolling(5).mean()
 
-    d["Ret"] = d["Close"].pct_change() * 100.0
+d["Ret"] = d["Close"].pct_change() * 100.0
 
 
 
-    r_last = d.iloc[-1]
+r_last = d.iloc[-1]
 
-    r_prev = d.iloc[-2] if len(d) >= 2 else r_last
+r_prev = d.iloc[-2] if len(d) >= 2 else r_last
 
-    c = float(r_last["Close"])
+c = float(r_last["Close"])
 
-    o = float(r_last["Open"])
+o = float(r_last["Open"])
 
-    h = float(r_last["High"])
+h = float(r_last["High"])
 
-    l = float(r_last["Low"])
+l = float(r_last["Low"])
 
-    prev_c = float(r_prev["Close"])
+prev_c = float(r_prev["Close"])
 
-    chg = c - prev_c
+chg = c - prev_c
 
-    pct = (c / prev_c - 1.0) * 100.0 if prev_c else 0.0
+pct = (c / prev_c - 1.0) * 100.0 if prev_c else 0.0
 
 
 
-    ma5 = float(r_last["MA5"])
+ma5 = float(r_last["MA5"])
 
-    ma10 = float(r_last["MA10"]) if pd.notna(r_last["MA10"]) else ma5
+ma10 = float(r_last["MA10"]) if pd.notna(r_last["MA10"]) else ma5
 
-    ma20 = float(r_last["MA20"])
+ma20 = float(r_last["MA20"])
 
-    ma60 = float(r_last["MA60"]) if pd.notna(r_last["MA60"]) else ma20
+ma60 = float(r_last["MA60"]) if pd.notna(r_last["MA60"]) else ma20
 
-    ma240 = float(r_last["MA240"]) if pd.notna(r_last["MA240"]) else ma60
+ma240 = float(r_last["MA240"]) if pd.notna(r_last["MA240"]) else ma60
 
 
 
-    def _pos_str(p_val, m_val, m_name):
+def _pos_str(p_val, m_val, m_name):
 
-        diff_pct = (p_val / m_val - 1.0) * 100.0
+diff_pct = (p_val / m_val - 1.0) * 100.0
 
-        rel = "上方" if p_val >= m_val else "下方"
+rel = "上方" if p_val >= m_val else "下方"
 
-        return f"{m_name} {m_val:,.2f}（位於{rel} {diff_pct:+.2f}%）"
+return f"{m_name} {m_val:,.2f}（位於{rel} {diff_pct:+.2f}%）"
 
 
 
-    rank_items = [
+rank_items = [
 
-        ("收盤價", c),
+("收盤價", c),
 
-        ("5MA", ma5),
+("5MA", ma5),
 
-        ("10MA", ma10),
+("10MA", ma10),
 
-        ("20MA", ma20),
+("20MA", ma20),
 
-        ("60MA", ma60),
+("60MA", ma60),
 
-        ("240MA", ma240),
+("240MA", ma240),
 
-    ]
+]
 
-    rank_sorted = sorted(rank_items, key=lambda x: x[1], reverse=True)
+rank_sorted = sorted(rank_items, key=lambda x: x[1], reverse=True)
 
-    ma_align_order = " > ".join(f"{k}({v:,.2f})" for k, v in rank_sorted)
+ma_align_order = " > ".join(f"{k}({v:,.2f})" for k, v in rank_sorted)
 
 
 
-    trend_fact = (
+trend_fact = (
 
-        f"收盤價為 {c:,.2f}（{chg:+.2f}，{pct:+.2f}%）｜"
+f"收盤價為 {c:,.2f}（{chg:+.2f}，{pct:+.2f}%）｜"
 
-        f"{_pos_str(c, ma5, '5MA')}、{_pos_str(c, ma10, '10MA')}、{_pos_str(c, ma20, '20MA')}、"
+f"{_pos_str(c, ma5, '5MA')}、{_pos_str(c, ma10, '10MA')}、{_pos_str(c, ma20, '20MA')}、"
 
-        f"{_pos_str(c, ma60, '60MA')}、{_pos_str(c, ma240, '240MA')}｜"
+f"{_pos_str(c, ma60, '60MA')}、{_pos_str(c, ma240, '240MA')}｜"
 
-        f"排列狀態：{ma_align_order}"
+f"排列狀態：{ma_align_order}"
 
-    )
+)
 
 
 
-    vol_cur = float(r_last["Volume"]) if pd.notna(r_last["Volume"]) else 0.0
+vol_cur = float(r_last["Volume"]) if pd.notna(r_last["Volume"]) else 0.0
 
-    vol_prev = float(r_prev["Volume"]) if pd.notna(r_prev["Volume"]) else 0.0
+vol_prev = float(r_prev["Volume"]) if pd.notna(r_prev["Volume"]) else 0.0
 
-    vol_ma5 = float(r_last["VolMA5"]) if (pd.notna(r_last["VolMA5"]) and r_last["VolMA5"] > 0) else 0.0
+vol_ma5 = float(r_last["VolMA5"]) if (pd.notna(r_last["VolMA5"]) and r_last["VolMA5"] > 0) else 0.0
 
-    vol_ratio = vol_cur / vol_ma5 if vol_ma5 > 0 else 0.0
+vol_ratio = vol_cur / vol_ma5 if vol_ma5 > 0 else 0.0
 
-    if vol_prev > 0 and vol_cur > 0:
+if vol_prev > 0 and vol_cur > 0:
 
-        vol_chg = vol_cur - vol_prev
+vol_chg = vol_cur - vol_prev
 
-        vol_chg_pct = (vol_cur / vol_prev - 1.0) * 100.0
+vol_chg_pct = (vol_cur / vol_prev - 1.0) * 100.0
 
-        vol_vs_prev_str = f"較前一交易日 {fmt_tw_amount(vol_chg, signed=True)} / {vol_chg_pct:+.2f}%"
+vol_vs_prev_str = f"較前一交易日 {fmt_tw_amount(vol_chg, signed=True)} / {vol_chg_pct:+.2f}%"
 
-    else:
+else:
 
-        vol_vs_prev_str = "前一交易日成交金額無資料"
+vol_vs_prev_str = "前一交易日成交金額無資料"
 
 
 
-    vol_fact = (
+vol_fact = (
 
-        f"成交金額 {fmt_tw_amount(vol_cur)}（{vol_vs_prev_str}）"
+f"成交金額 {fmt_tw_amount(vol_cur)}（{vol_vs_prev_str}）"
 
-        f"（五日均量 {fmt_tw_amount(vol_ma5)}，為五日均量的 {vol_ratio:.2f} 倍）"
+f"（五日均量 {fmt_tw_amount(vol_ma5)}，為五日均量的 {vol_ratio:.2f} 倍）"
 
-    )
+)
 
 
 
-    body = abs(c - o)
+body = abs(c - o)
 
-    body_pct = body / prev_c * 100.0 if prev_c else 0.0
+body_pct = body / prev_c * 100.0 if prev_c else 0.0
 
-    body_color = "紅K（收高於開）" if c > o else ("黑K（收低於開）" if c < o else "十字線（收等於開）")
+body_color = "紅K（收高於開）" if c > o else ("黑K（收低於開）" if c < o else "十字線（收等於開）")
 
-    u_wick = h - max(o, c)
+u_wick = h - max(o, c)
 
-    l_wick = min(o, c) - l
+l_wick = min(o, c) - l
 
-    kbar_fact = (
+kbar_fact = (
 
-        f"開 {o:,.2f} / 高 {h:,.2f} / 低 {l:,.2f} / 收 {c:,.2f}｜"
+f"開 {o:,.2f} / 高 {h:,.2f} / 低 {l:,.2f} / 收 {c:,.2f}｜"
 
-        f"型態為{body_color}，實體長度：{body:,.2f}（{body_pct:.2f}%），"
+f"型態為{body_color}，實體長度：{body:,.2f}（{body_pct:.2f}%），"
 
-        f"上影線長 {u_wick:,.2f}，下影線長 {l_wick:,.2f}，全天高低振幅 {h - l:,.2f}"
+f"上影線長 {u_wick:,.2f}，下影線長 {l_wick:,.2f}，全天高低振幅 {h - l:,.2f}"
 
-    )
+)
 
 
 
-    d20 = d.tail(20)
+d20 = d.tail(20)
 
-    h20 = float(d20["High"].max())
+h20 = float(d20["High"].max())
 
-    l20 = float(d20["Low"].min())
+l20 = float(d20["Low"].min())
 
 
 
-    d60 = d.tail(60)
+d60 = d.tail(60)
 
-    unfilled_up_gaps, unfilled_dn_gaps = [], []
+unfilled_up_gaps, unfilled_dn_gaps = [], []
 
-    highs_60 = d60["High"].values
+highs_60 = d60["High"].values
 
-    lows_60 = d60["Low"].values
+lows_60 = d60["Low"].values
 
-    dates_60 = [x.strftime("%m/%d") for x in d60.index]
+dates_60 = [x.strftime("%m/%d") for x in d60.index]
 
-    for i in range(1, len(d60)):
+for i in range(1, len(d60)):
 
-        if lows_60[i] > highs_60[i - 1]:
+if lows_60[i] > highs_60[i - 1]:
 
-            subsequent_min_low = float(np.min(lows_60[i:]))
+subsequent_min_low = float(np.min(lows_60[i:]))
 
-            if subsequent_min_low > highs_60[i - 1]:
+if subsequent_min_low > highs_60[i - 1]:
 
-                unfilled_up_gaps.append(f"{dates_60[i]} 上跳缺口 [{highs_60[i-1]:,.1f} ~ {subsequent_min_low:,.1f}]")
+unfilled_up_gaps.append(f"{dates_60[i]} 上跳缺口 [{highs_60[i-1]:,.1f} ~ {subsequent_min_low:,.1f}]")
 
-        if highs_60[i] < lows_60[i - 1]:
+if highs_60[i] < lows_60[i - 1]:
 
-            subsequent_max_high = float(np.max(highs_60[i:]))
+subsequent_max_high = float(np.max(highs_60[i:]))
 
-            if subsequent_max_high < lows_60[i - 1]:
+if subsequent_max_high < lows_60[i - 1]:
 
-                unfilled_dn_gaps.append(f"{dates_60[i]} 下跳缺口 [{subsequent_max_high:,.1f} ~ {lows_60[i-1]:,.1f}]")
+unfilled_dn_gaps.append(f"{dates_60[i]} 下跳缺口 [{subsequent_max_high:,.1f} ~ {lows_60[i-1]:,.1f}]")
 
 
 
-    gap_str = "、".join((unfilled_up_gaps[-1:] + unfilled_dn_gaps[-1:])) or "近60日無明顯未回補日K缺口"
+gap_str = "、".join((unfilled_up_gaps[-1:] + unfilled_dn_gaps[-1:])) or "近60日無明顯未回補日K缺口"
 
-    step_round = 500.0
+step_round = 500.0
 
-    upper_round = math.ceil(c / step_round) * step_round
+upper_round = math.ceil(c / step_round) * step_round
 
-    lower_round = math.floor(c / step_round) * step_round
+lower_round = math.floor(c / step_round) * step_round
 
-    if upper_round == c:
+if upper_round == c:
 
-        upper_round += step_round
+upper_round += step_round
 
-    if lower_round == c:
+if lower_round == c:
 
-        lower_round -= step_round
+lower_round -= step_round
 
 
 
-    levels_fact = (
+levels_fact = (
 
-        f"前日高點 {h:,.2f}、前日低點 {l:,.2f}｜"
+f"前日高點 {h:,.2f}、前日低點 {l:,.2f}｜"
 
-        f"近 20 日高點 {h20:,.2f}、近 20 日低點 {l20:,.2f}｜"
+f"近 20 日高點 {h20:,.2f}、近 20 日低點 {l20:,.2f}｜"
 
-        f"鄰近整數關卡：{lower_round:,.0f} 與 {upper_round:,.0f}（未回補缺口：{gap_str}）"
+f"鄰近整數關卡：{lower_round:,.0f} 與 {upper_round:,.0f}（未回補缺口：{gap_str}）"
 
-    )
+)
 
 
 
-    pivot_up = max(h, ma5)
+pivot_up = max(h, ma5)
 
-    res_1 = min(h20, upper_round) if min(h20, upper_round) > pivot_up else max(h20, upper_round)
+res_1 = min(h20, upper_round) if min(h20, upper_round) > pivot_up else max(h20, upper_round)
 
-    res_2 = max(h20, upper_round) if max(h20, upper_round) > res_1 else res_1 + step_round
+res_2 = max(h20, upper_round) if max(h20, upper_round) > res_1 else res_1 + step_round
 
-    pivot_dn = min(l, ma5)
+pivot_dn = min(l, ma5)
 
-    sup_1 = max(l20, ma20, lower_round) if max(l20, ma20, lower_round) < pivot_dn else min(ma20, lower_round)
+sup_1 = max(l20, ma20, lower_round) if max(l20, ma20, lower_round) < pivot_dn else min(ma20, lower_round)
 
-    sup_2 = min(l20, ma60, lower_round)
+sup_2 = min(l20, ma60, lower_round)
 
 
 
-    cond_fact = (
+cond_fact = (
 
-        f"若開盤站上 {pivot_up:,.2f}（前日高點/5MA 上沿）以上，上方第一觀察位在 {res_1:,.2f}，次一壓力位在 {res_2:,.2f}；"
+f"若開盤站上 {pivot_up:,.2f}（前日高點/5MA 上沿）以上，上方第一觀察位在 {res_1:,.2f}，次一壓力位在 {res_2:,.2f}；"
 
-        f"若開盤落於 {pivot_dn:,.2f}（前日低點/5MA 下沿）以下，下方第一支撐位在 {sup_1:,.2f}，次一支撐位在 {sup_2:,.2f}。"
+f"若開盤落於 {pivot_dn:,.2f}（前日低點/5MA 下沿）以下，下方第一支撐位在 {sup_1:,.2f}，次一支撐位在 {sup_2:,.2f}。"
 
-    )
+)
 
 
 
-    return {
+return {
 
-        "name": label_name, "date_str": r_last.name.strftime("%Y/%m/%d"),
+"name": label_name, "date_str": r_last.name.strftime("%Y/%m/%d"),
 
-        "close": c, "open": o, "high": h, "low": l, "prev_close": prev_c,
+"close": c, "open": o, "high": h, "low": l, "prev_close": prev_c,
 
-        "chg": chg, "pct": pct, "ma5": ma5, "ma10": ma10, "ma20": ma20, "ma60": ma60, "ma240": ma240,
+"chg": chg, "pct": pct, "ma5": ma5, "ma10": ma10, "ma20": ma20, "ma60": ma60, "ma240": ma240,
 
-        "ma_align_order": ma_align_order,
+"ma_align_order": ma_align_order,
 
-        "vol_cur": vol_cur, "vol_prev": vol_prev, "vol_ma5": vol_ma5, "vol_ratio": round(vol_ratio, 2),
+"vol_cur": vol_cur, "vol_prev": vol_prev, "vol_ma5": vol_ma5, "vol_ratio": round(vol_ratio, 2),
 
-        "h20": h20, "l20": l20, "gap_str": gap_str,
+"h20": h20, "l20": l20, "gap_str": gap_str,
 
-        "upper_round": upper_round, "lower_round": lower_round,
+"upper_round": upper_round, "lower_round": lower_round,
 
-        "pivot_up": round(pivot_up, 2), "res_1": round(res_1, 2), "res_2": round(res_2, 2),
+"pivot_up": round(pivot_up, 2), "res_1": round(res_1, 2), "res_2": round(res_2, 2),
 
-        "pivot_dn": round(pivot_dn, 2), "sup_1": round(sup_1, 2), "sup_2": round(sup_2, 2),
+"pivot_dn": round(pivot_dn, 2), "sup_1": round(sup_1, 2), "sup_2": round(sup_2, 2),
 
-        "trend_fact": trend_fact, "vol_fact": vol_fact, "kbar_fact": kbar_fact,
+"trend_fact": trend_fact, "vol_fact": vol_fact, "kbar_fact": kbar_fact,
 
-        "levels_fact": levels_fact, "cond_fact": cond_fact,
+"levels_fact": levels_fact, "cond_fact": cond_fact,
 
-    }
+}
 
 
 
@@ -4292,33 +4290,33 @@ def compute_tech_fact_card(df_full, target_trade_date, label_name):
 
 TOPIC_CLUSTERS = [
 
-    {"id": "policy_risk", "name": "救市政策 / 限空令 / 融資斷頭", "weight": 32,
+{"id": "policy_risk", "name": "救市政策 / 限空令 / 融資斷頭", "weight": 32,
 
-     "kw": ["限空令", "禁空令", "國安基金", "金管會", "融資", "維持率", "斷頭", "護盤", "平盤以下", "庫藏股", "央行"]},
+"kw": ["限空令", "禁空令", "國安基金", "金管會", "融資", "維持率", "斷頭", "護盤", "平盤以下", "庫藏股", "央行"]},
 
-    {"id": "us_market",   "name": "美股四大指數 / 費半 / VIX", "weight": 30,
+{"id": "us_market", "name": "美股四大指數 / 費半 / VIX", "weight": 30,
 
-     "kw": ["美股", "費半", "費城半導體", "那斯達克", "那指", "道瓊", "標普", "S&P", "VIX", "恐慌指數", "華爾街", "Nasdaq", "SOX"]},
+"kw": ["美股", "費半", "費城半導體", "那斯達克", "那指", "道瓊", "標普", "S&P", "VIX", "恐慌指數", "華爾街", "Nasdaq", "SOX"]},
 
-    {"id": "tsmc_semi",   "name": "台積電 / 晶圓代工 / 先進封裝", "weight": 25,
+{"id": "tsmc_semi", "name": "台積電 / 晶圓代工 / 先進封裝", "weight": 25,
 
-     "kw": ["台積電", "台積ADR", "TSM", "2330", "CoWoS", "晶圓", "2奈米", "先進製程", "半導體", "semiconductor", "foundry"]},
+"kw": ["台積電", "台積ADR", "TSM", "2330", "CoWoS", "晶圓", "2奈米", "先進製程", "半導體", "semiconductor", "foundry"]},
 
-    {"id": "nvda_ai",     "name": "輝達 NVIDIA / AI 供應鏈", "weight": 24,
+{"id": "nvda_ai", "name": "輝達 NVIDIA / AI 供應鏈", "weight": 24,
 
-     "kw": ["輝達", "NVIDIA", "NVDA", "黃仁勳", "Blackwell", "AI伺服器", "AI股", "鴻海", "廣達", "緯穎", "千金股"]},
+"kw": ["輝達", "NVIDIA", "NVDA", "黃仁勳", "Blackwell", "AI伺服器", "AI股", "鴻海", "廣達", "緯穎", "千金股"]},
 
-    {"id": "fed_macro",   "name": "聯準會利率 / 通膨 / 美債匯率", "weight": 25,
+{"id": "fed_macro", "name": "聯準會利率 / 通膨 / 美債匯率", "weight": 25,
 
-     "kw": ["聯準會", "Fed", "升息", "降息", "利率", "CPI", "PPI", "非農", "鮑爾", "Powell", "美債", "殖利率", "通膨", "inflation", "台幣", "匯率"]},
+"kw": ["聯準會", "Fed", "升息", "降息", "利率", "CPI", "PPI", "非農", "鮑爾", "Powell", "美債", "殖利率", "通膨", "inflation", "台幣", "匯率"]},
 
-    {"id": "tariff_geo",  "name": "關稅政策 / 出口管制 / 地緣", "weight": 22,
+{"id": "tariff_geo", "name": "關稅政策 / 出口管制 / 地緣", "weight": 22,
 
-     "kw": ["關稅", "川普", "Trump", "tariff", "出口管制", "禁令", "晶片法", "制裁", "貿易戰", "232條款"]},
+"kw": ["關稅", "川普", "Trump", "tariff", "出口管制", "禁令", "晶片法", "制裁", "貿易戰", "232條款"]},
 
-    {"id": "tw_flow",     "name": "台股大盤 / 外資期現貨 / 投信籌碼", "weight": 23,
+{"id": "tw_flow", "name": "台股大盤 / 外資期現貨 / 投信籌碼", "weight": 23,
 
-     "kw": ["加權指數", "台股", "盤前", "外資", "投信", "三大法人", "台指期", "ETF", "權值股", "賣超", "買超"]},
+"kw": ["加權指數", "台股", "盤前", "外資", "投信", "三大法人", "台指期", "ETF", "權值股", "賣超", "買超"]},
 
 ]
 
@@ -4326,13 +4324,13 @@ TOPIC_CLUSTERS = [
 
 HIGH_IMPACT_WORDS = [
 
-    "暴跌", "崩跌", "重挫", "狂瀉", "血洗", "飆漲", "大漲", "急彈", "熔斷",
+"暴跌", "崩跌", "重挫", "狂瀉", "血洗", "飆漲", "大漲", "急彈", "熔斷",
 
-    "限空令", "禁空令", "國安基金", "維持率", "斷頭", "護盤", "救市",
+"限空令", "禁空令", "國安基金", "維持率", "斷頭", "護盤", "救市",
 
-    "歷史最大", "史上", "新低", "新高", "升息", "降息", "VIX", "費半",
+"歷史最大", "史上", "新低", "新高", "升息", "降息", "VIX", "費半",
 
-    "台積電ADR", "台積ADR", "盤前", "翻黑", "修正區", "熊市", "黑天鵝", "破產", "倒閉", "違約",
+"台積電ADR", "台積ADR", "盤前", "翻黑", "修正區", "熊市", "黑天鵝", "破產", "倒閉", "違約",
 
 ]
 
@@ -4340,121 +4338,121 @@ HIGH_IMPACT_WORDS = [
 
 def _assign_topic_cluster(title_txt):
 
-    t_up = title_txt.upper()
+t_up = title_txt.upper()
 
-    for cl in TOPIC_CLUSTERS:
+for cl in TOPIC_CLUSTERS:
 
-        if any(k.upper() in t_up for k in cl["kw"]):
+if any(k.upper() in t_up for k in cl["kw"]):
 
-            return cl["id"], cl["name"], cl["weight"]
+return cl["id"], cl["name"], cl["weight"]
 
-    return "general_mkt", "突發焦點 / 財經頭條", 16
+return "general_mkt", "突發焦點 / 財經頭條", 16
 
 
 
 def _is_noise_news(title_txt):
 
-    return any(re.search(pat, title_txt) for pat in NEWS_NOISE_PATTERNS)
+return any(re.search(pat, title_txt) for pat in NEWS_NOISE_PATTERNS)
 
 
 
 def _score_news_impact(title_txt, base_weight, pub_dt, ref_dt, is_paywall):
 
-    score = float(base_weight)
+score = float(base_weight)
 
-    t_up = title_txt.upper()
+t_up = title_txt.upper()
 
-    for w in HIGH_IMPACT_WORDS:
+for w in HIGH_IMPACT_WORDS:
 
-        if w.upper() in t_up:
+if w.upper() in t_up:
 
-            score += 6.5
+score += 6.5
 
-    if re.search(r"\d+(\.\d+)?%|\d{3,4}點|\d+億", title_txt):
+if re.search(r"\d+(\.\d+)?%|\d{3,4}點|\d+億", title_txt):
 
-        score += 5.0
+score += 5.0
 
-    if pub_dt is not None:
+if pub_dt is not None:
 
-        age_hr = max(0.0, (ref_dt - pub_dt).total_seconds() / 3600.0)
+age_hr = max(0.0, (ref_dt - pub_dt).total_seconds() / 3600.0)
 
-        score += max(0.0, 10.0 - age_hr * 0.2)
+score += max(0.0, 10.0 - age_hr * 0.2)
 
-    if is_paywall:
+if is_paywall:
 
-        score -= 4.0
+score -= 4.0
 
-    return score
+return score
 
 
 
 def _title_bigrams(t):
 
-    clean = re.sub(r"[^\w\u4e00-\u9fff]", "", t.lower())
+clean = re.sub(r"[^\w\u4e00-\u9fff]", "", t.lower())
 
-    if len(clean) < 2:
+if len(clean) < 2:
 
-        return {clean}
+return {clean}
 
-    return {clean[i:i + 2] for i in range(len(clean) - 1)}
+return {clean[i:i + 2] for i in range(len(clean) - 1)}
 
 
 
 def _is_similar_event(title_a, title_b, threshold=0.42):
 
-    ba, bb = _title_bigrams(title_a), _title_bigrams(title_b)
+ba, bb = _title_bigrams(title_a), _title_bigrams(title_b)
 
-    if not ba or not bb:
+if not ba or not bb:
 
-        return False
+return False
 
-    inter = len(ba & bb)
+inter = len(ba & bb)
 
-    union = len(ba | bb)
+union = len(ba | bb)
 
-    return (inter / union) >= threshold if union else False
+return (inter / union) >= threshold if union else False
 
 
 
 def _parse_rss_pubdt(pub_str):
 
-    if not pub_str:
+if not pub_str:
 
-        return None
+return None
 
-    try:
+try:
 
-        dt = parsedate_to_datetime(pub_str)
+dt = parsedate_to_datetime(pub_str)
 
-        if dt.tzinfo is None:
+if dt.tzinfo is None:
 
-            dt = pytz.UTC.localize(dt)
+dt = pytz.UTC.localize(dt)
 
-        return dt.astimezone(TZ)
+return dt.astimezone(TZ)
 
-    except Exception:
+except Exception:
 
-        return None
+return None
 
 
 
 def _match_tw50_company(title_txt):
 
-    """比對新聞標題是否提及 0050 成分股，回傳 (代號, 公司簡稱) 或 (None, None)"""
+"""比對新聞標題是否提及 0050 成分股，回傳 (代號, 公司簡稱) 或 (None, None)"""
 
-    for code, aliases in TW50_CONSTITUENTS.items():
+for code, aliases in TW50_CONSTITUENTS.items():
 
-        if code in title_txt:
+if code in title_txt:
 
-            return code, aliases[0]
+return code, aliases[0]
 
-        for alias in aliases:
+for alias in aliases:
 
-            if alias in title_txt:
+if alias in title_txt:
 
-                return code, aliases[0]
+return code, aliases[0]
 
-    return None, None
+return None, None
 
 
 
@@ -4462,289 +4460,291 @@ def _match_tw50_company(title_txt):
 
 def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
 
-    start_dt = datetime.fromisoformat(start_iso)
+start_dt = datetime.fromisoformat(start_iso)
 
-    end_dt = datetime.fromisoformat(end_iso)
+end_dt = datetime.fromisoformat(end_iso)
 
-    after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
+after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
 
-    before_str = (end_dt.date() + timedelta(days=1)).strftime("%Y-%m-%d")
+before_str = (end_dt.date() + timedelta(days=1)).strftime("%Y-%m-%d")
 
-    start_ts = int(start_dt.timestamp())
+start_ts = int(start_dt.timestamp())
 
-    end_ts = int(end_dt.timestamp())
+end_ts = int(end_dt.timestamp())
 
 
 
-    raw_candidates = []
+raw_candidates = []
 
-    seen_titles = set()
+seen_titles = set()
 
-    headers = {"User-Agent": "Mozilla/5.0"}
+headers = {"User-Agent": "Mozilla/5.0"}
 
 
 
-    for cat in ("headline", "tw_stock", "us_stock"):
+for cat in ("headline", "tw_stock", "us_stock"):
 
-        try:
+try:
 
-            r_cn = requests.get(
+r_cn = requests.get(
 
-                f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}",
+f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}",
 
-                params={"startAt": start_ts, "endAt": end_ts, "limit": 30},
+params={"startAt": start_ts, "endAt": end_ts, "limit": 30},
 
-                headers=headers,
+headers=headers,
 
-                timeout=5,
+timeout=5,
 
-            )
+)
 
-            if r_cn.status_code == 200:
+if r_cn.status_code == 200:
 
-                items = r_cn.json().get("items", {}).get("data", [])
+items = r_cn.json().get("items", {}).get("data", [])
 
-                for it in items:
+for it in items:
 
-                    nid = it.get("newsId")
+nid = it.get("newsId")
 
-                    title = str(it.get("title", "")).strip()
+title = str(it.get("title", "")).strip()
 
-                    pub_ts = it.get("publishAt", 0)
+pub_ts = it.get("publishAt", 0)
 
-                    if not nid or not title or len(title) < 8 or title in seen_titles or _is_noise_news(title):
+if not nid or not title or len(title) < 8 or title in seen_titles or _is_noise_news(title):
 
-                        continue
+continue
 
-                    pub_dt = datetime.fromtimestamp(pub_ts, TZ) if pub_ts else None
+pub_dt = datetime.fromtimestamp(pub_ts, TZ) if pub_ts else None
 
-                    if not pub_dt or not (start_dt <= pub_dt <= end_dt):
+if not pub_dt or not (start_dt <= pub_dt <= end_dt):
 
-                        continue
+continue
 
-                    cid, cname, cw = _assign_topic_cluster(title)
+cid, cname, cw = _assign_topic_cluster(title)
 
-                    if cat == "tw_stock" and cid == "general_mkt":
+if cat == "tw_stock" and cid == "general_mkt":
 
-                        continue
+continue
 
-                    url = f"https://news.cnyes.com/news/id/{nid}"
+url = f"https://news.cnyes.com/news/id/{nid}"
 
-                    pub_str = pub_dt.strftime("%Y/%m/%d %H:%M")
+pub_str = pub_dt.strftime("%Y/%m/%d %H:%M")
 
-                    score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=False)
+score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=False)
 
-                    if cat == "headline":
+if cat == "headline":
 
-                        score += 4.0
+score += 4.0
 
-                    seen_titles.add(title)
+seen_titles.add(title)
 
-                    raw_candidates.append({
+raw_candidates.append({
 
-                        "source": "鉅亨網", "domain": "cnyes.com", "title": title, "url": url,
+"source": "鉅亨網", "domain": "cnyes.com", "title": title, "url": url,
 
-                        "pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
+"pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
 
-                        "is_paywall": False, "score": score, "consensus": 1,
+"is_paywall": False, "score": score, "consensus": 1,
 
-                    })
+})
 
-        except Exception:
+except Exception:
 
-            continue
+continue
 
 
 
-    def _parse_rss_url(rss_url, src_name, dom, is_paywall, limit_n=12):
+def _parse_rss_url(rss_url, src_name, dom, is_paywall, limit_n=12):
 
-        out_list = []
+out_list = []
 
-        try:
+try:
 
-            r = requests.get(rss_url, headers=headers, timeout=5)
+r = requests.get(rss_url, headers=headers, timeout=5)
 
-            if r.status_code != 200:
+if r.status_code != 200:
 
-                return out_list
+return out_list
 
-            root = ET.fromstring(r.content)
+root = ET.fromstring(r.content)
 
-            cnt = 0
+cnt = 0
 
-            for item in root.findall(".//item"):
+for item in root.findall(".//item"):
 
-                if cnt >= limit_n:
+if cnt >= limit_n:
 
-                    break
+break
 
-                raw_t = item.find("title")
+raw_t = item.find("title")
 
-                link_el = item.find("link")
+link_el = item.find("link")
 
-                pub_el = item.find("pubDate")
+pub_el = item.find("pubDate")
 
-                src_el = item.find("source")
+src_el = item.find("source")
 
-                title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
+title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
 
-                link = (link_el.text if link_el is not None else "").strip()
+link = (link_el.text if link_el is not None else "").strip()
 
-                if not title or len(title) < 8 or not link or _is_noise_news(title):
+if not title or len(title) < 8 or not link or _is_noise_news(title):
 
-                    continue
+continue
 
-                if any(b in f"{link} {title}".lower() for b in NEWS_BLACKLIST):
+if any(b in f"{link} {title}".lower() for b in NEWS_BLACKLIST):
 
-                    continue
+continue
 
-                pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
+pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
 
-                if pub_dt and not (start_dt <= pub_dt <= end_dt):
+if pub_dt and not (start_dt <= pub_dt <= end_dt):
 
-                    continue
+continue
 
-                cid, cname, cw = _assign_topic_cluster(title)
+cid, cname, cw = _assign_topic_cluster(title)
 
-                score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=is_paywall)
+score = _score_news_impact(title, cw, pub_dt, end_dt, is_paywall=is_paywall)
 
-                pub_str = pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else ""
+pub_str = pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else ""
 
-                real_src = (src_el.text.strip() if (src_el is not None and src_el.text) else src_name)
+real_src = (src_el.text.strip() if (src_el is not None and src_el.text) else src_name)
 
-                cnt += 1
+cnt += 1
 
-                out_list.append({
+out_list.append({
 
-                    "source": real_src, "domain": dom, "title": title, "url": link,
+"source": real_src, "domain": dom, "title": title, "url": link,
 
-                    "pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
+"pub": pub_str, "pub_dt": pub_dt, "cluster_id": cid, "cluster_name": cname,
 
-                    "is_paywall": is_paywall, "score": score, "consensus": 1,
+"is_paywall": is_paywall, "score": score, "consensus": 1,
 
-                })
+})
 
-        except Exception:
+except Exception:
 
-            pass
+pass
 
-        return out_list
+return out_list
 
 
 
-    zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
+zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
 
-    risk_query = f"({zh_sites}) (維持率 OR 限空令 OR 禁空令 OR 國安基金 OR 金管會 OR 證交所 OR 斷頭) after:{after_str} before:{before_str}"
-    global_query = f"({zh_sites}) (費半 OR 台積電ADR OR 輝達 OR VIX OR 聯準會 OR 升息 OR 降息) after:{after_str} before:{before_str}"
+tasks = [
 
-    tasks = [
-        ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", "財經頭條", "tw_biz", False, 20),
-        ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "US Business", "us_biz", False, 12),
-        (f"https://news.google.com/rss/search?q={urllib.parse.quote(risk_query)}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
-        (f"https://news.google.com/rss/search?q={urllib.parse.quote(global_query)}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
-    ]
+("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", "財經頭條", "tw_biz", False, 20),
 
-    for src in NEWS_WHITELIST:
+("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "US Business", "us_biz", False, 12),
 
-        dom, lang = src["domain"], src["lang"]
+(f"https://news.google.com/rss/search?q={urllib.parse.quote(f'({zh_sites}) (維持率 OR 限空令 OR 禁空令 OR 國安基金 OR 金管會 OR 證交所 OR 斷頭) after:{after_str} before:{before_str}')}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
 
-        if lang == "zh":
+(f"https://news.google.com/rss/search?q={urllib.parse.quote(f'({zh_sites}) (費半 OR 台積電ADR OR 輝達 OR VIX OR 聯準會 OR 升息 OR 降息) after:{after_str} before:{before_str}')}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
 
-            q = f"site:{dom} (台股 OR 美股 OR 盤前 OR 外資 OR 台積電 OR 融資) after:{after_str} before:{before_str}"
+]
 
-        else:
+for src in NEWS_WHITELIST:
 
-            q = f"site:{dom} (Taiwan stock OR TSMC OR Philadelphia Semiconductor OR NVIDIA OR Fed OR VIX) after:{after_str} before:{before_str}"
+dom, lang = src["domain"], src["lang"]
 
-        rss_u = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl={'zh-TW' if lang == 'zh' else 'en-US'}&gl={'TW' if lang == 'zh' else 'US'}"
+if lang == "zh":
 
-        tasks.append((rss_u, src["name"], dom, src["paywall"], 10))
+q = f"site:{dom} (台股 OR 美股 OR 盤前 OR 外資 OR 台積電 OR 融資) after:{after_str} before:{before_str}"
 
+else:
 
+q = f"site:{dom} (Taiwan stock OR TSMC OR Philadelphia Semiconductor OR NVIDIA OR Fed OR VIX) after:{after_str} before:{before_str}"
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+rss_u = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl={'zh-TW' if lang == 'zh' else 'en-US'}&gl={'TW' if lang == 'zh' else 'US'}"
 
-        futs = [ex.submit(_parse_rss_url, *t) for t in tasks]
+tasks.append((rss_u, src["name"], dom, src["paywall"], 10))
 
-        for fut in futs:
 
-            for item in fut.result():
 
-                if item["title"] not in seen_titles:
+with ThreadPoolExecutor(max_workers=8) as ex:
 
-                    seen_titles.add(item["title"])
+futs = [ex.submit(_parse_rss_url, *t) for t in tasks]
 
-                    raw_candidates.append(item)
+for fut in futs:
 
+for item in fut.result():
 
+if item["title"] not in seen_titles:
 
-    for i, c1 in enumerate(raw_candidates):
+seen_titles.add(item["title"])
 
-        sources_set = {c1["source"]}
+raw_candidates.append(item)
 
-        for j, c2 in enumerate(raw_candidates):
 
-            if i != j and _is_similar_event(c1["title"], c2["title"], threshold=0.38):
 
-                sources_set.add(c2["source"])
+for i, c1 in enumerate(raw_candidates):
 
-        c1["consensus"] = len(sources_set)
+sources_set = {c1["source"]}
 
-        if c1["consensus"] >= 2:
+for j, c2 in enumerate(raw_candidates):
 
-            c1["score"] += (c1["consensus"] - 1) * 18.0
+if i != j and _is_similar_event(c1["title"], c2["title"], threshold=0.38):
 
+sources_set.add(c2["source"])
 
+c1["consensus"] = len(sources_set)
 
-    raw_candidates.sort(key=lambda x: x["score"], reverse=True)
+if c1["consensus"] >= 2:
 
-    selected = []
+c1["score"] += (c1["consensus"] - 1) * 18.0
 
-    cluster_counts = {}
 
-    for cand in raw_candidates:
 
-        if len(selected) >= max_count:
+raw_candidates.sort(key=lambda x: x["score"], reverse=True)
 
-            break
+selected = []
 
-        if any(_is_similar_event(cand["title"], s["title"]) for s in selected):
+cluster_counts = {}
 
-            continue
+for cand in raw_candidates:
 
-        cid = cand["cluster_id"]
+if len(selected) >= max_count:
 
-        if cluster_counts.get(cid, 0) >= 3:
+break
 
-            continue
+if any(_is_similar_event(cand["title"], s["title"]) for s in selected):
 
-        selected.append(cand)
+continue
 
-        cluster_counts[cid] = cluster_counts.get(cid, 0) + 1
+cid = cand["cluster_id"]
 
+if cluster_counts.get(cid, 0) >= 3:
 
+continue
 
-    if len(selected) < max_count:
+selected.append(cand)
 
-        for cand in raw_candidates:
+cluster_counts[cid] = cluster_counts.get(cid, 0) + 1
 
-            if len(selected) >= max_count:
 
-                break
 
-            if cand in selected:
+if len(selected) < max_count:
 
-                continue
+for cand in raw_candidates:
 
-            if any(_is_similar_event(cand["title"], s["title"], threshold=0.6) for s in selected):
+if len(selected) >= max_count:
 
-                continue
+break
 
-            selected.append(cand)
+if cand in selected:
 
+continue
 
+if any(_is_similar_event(cand["title"], s["title"], threshold=0.6) for s in selected):
 
-    return selected[:max_count]
+continue
+
+selected.append(cand)
+
+
+
+return selected[:max_count]
 
 
 
@@ -4752,171 +4752,171 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
 
 def fetch_tw50_ir_news(start_iso, end_iso, max_count=8):
 
-    start_dt = datetime.fromisoformat(start_iso)
+start_dt = datetime.fromisoformat(start_iso)
 
-    end_dt = datetime.fromisoformat(end_iso)
+end_dt = datetime.fromisoformat(end_iso)
 
-    after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
+after_str = (start_dt.date() - timedelta(days=1)).strftime("%Y-%m-%d")
 
-    before_str = (end_dt.date() + timedelta(days=1)).strftime("%Y-%m-%d")
+before_str = (end_dt.date() + timedelta(days=1)).strftime("%Y-%m-%d")
 
-    start_ts = int(start_dt.timestamp())
+start_ts = int(start_dt.timestamp())
 
-    end_ts = int(end_dt.timestamp())
+end_ts = int(end_dt.timestamp())
 
 
 
-    headers = {"User-Agent": "Mozilla/5.0"}
+headers = {"User-Agent": "Mozilla/5.0"}
 
-    candidates = []
+candidates = []
 
-    seen_titles = set()
+seen_titles = set()
 
 
 
-    for cat in ("tw_stock", "headline"):
+for cat in ("tw_stock", "headline"):
 
-        try:
+try:
 
-            r_cn = requests.get(
+r_cn = requests.get(
 
-                f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}",
+f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}",
 
-                params={"startAt": start_ts, "endAt": end_ts, "limit": 50},
+params={"startAt": start_ts, "endAt": end_ts, "limit": 50},
 
-                headers=headers,
+headers=headers,
 
-                timeout=5,
+timeout=5,
 
-            )
+)
 
-            if r_cn.status_code == 200:
+if r_cn.status_code == 200:
 
-                for it in r_cn.json().get("items", {}).get("data", []):
+for it in r_cn.json().get("items", {}).get("data", []):
 
-                    title = str(it.get("title", "")).strip()
+title = str(it.get("title", "")).strip()
 
-                    nid = it.get("newsId")
+nid = it.get("newsId")
 
-                    pub_ts = it.get("publishAt", 0)
+pub_ts = it.get("publishAt", 0)
 
-                    if not nid or "法說" not in title or title in seen_titles:
+if not nid or "法說" not in title or title in seen_titles:
 
-                        continue
+continue
 
-                    pub_dt = datetime.fromtimestamp(pub_ts, TZ) if pub_ts else None
+pub_dt = datetime.fromtimestamp(pub_ts, TZ) if pub_ts else None
 
-                    if not pub_dt or not (start_dt <= pub_dt <= end_dt):
+if not pub_dt or not (start_dt <= pub_dt <= end_dt):
 
-                        continue
+continue
 
-                    code, comp = _match_tw50_company(title)
+code, comp = _match_tw50_company(title)
 
-                    if code:
+if code:
 
-                        seen_titles.add(title)
+seen_titles.add(title)
 
-                        candidates.append({
+candidates.append({
 
-                            "code": code, "company": comp, "title": title,
+"code": code, "company": comp, "title": title,
 
-                            "url": f"https://news.cnyes.com/news/id/{nid}",
+"url": f"https://news.cnyes.com/news/id/{nid}",
 
-                            "source": "鉅亨網", "pub": pub_dt.strftime("%Y/%m/%d %H:%M"),
+"source": "鉅亨網", "pub": pub_dt.strftime("%Y/%m/%d %H:%M"),
 
-                            "pub_ts": pub_ts,
+"pub_ts": pub_ts,
 
-                        })
+})
 
-        except Exception:
+except Exception:
 
-            continue
+continue
 
 
 
-    zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
+zh_sites = " OR ".join(f"site:{s['domain']}" for s in NEWS_WHITELIST if s["lang"] == "zh")
 
-    q = f"({zh_sites}) (法說會 OR 法說) after:{after_str} before:{before_str}"
+q = f"({zh_sites}) (法說會 OR 法說) after:{after_str} before:{before_str}"
 
-    rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=zh-TW&gl=TW"
+rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=zh-TW&gl=TW"
 
-    try:
+try:
 
-        r = requests.get(rss_url, headers=headers, timeout=6)
+r = requests.get(rss_url, headers=headers, timeout=6)
 
-        if r.status_code == 200:
+if r.status_code == 200:
 
-            root = ET.fromstring(r.content)
+root = ET.fromstring(r.content)
 
-            for item in root.findall(".//item")[:40]:
+for item in root.findall(".//item")[:40]:
 
-                raw_t = item.find("title")
+raw_t = item.find("title")
 
-                link_el = item.find("link")
+link_el = item.find("link")
 
-                pub_el = item.find("pubDate")
+pub_el = item.find("pubDate")
 
-                src_el = item.find("source")
+src_el = item.find("source")
 
-                title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
+title = re.sub(r"\s*-\s*[^-]+$", "", raw_t.text if raw_t is not None else "").strip()
 
-                link = (link_el.text if link_el is not None else "").strip()
+link = (link_el.text if link_el is not None else "").strip()
 
-                if not title or not link or "法說" not in title or title in seen_titles:
+if not title or not link or "法說" not in title or title in seen_titles:
 
-                    continue
+continue
 
-                pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
+pub_dt = _parse_rss_pubdt(pub_el.text if pub_el is not None else "")
 
-                if pub_dt and not (start_dt <= pub_dt <= end_dt):
+if pub_dt and not (start_dt <= pub_dt <= end_dt):
 
-                    continue
+continue
 
-                code, comp = _match_tw50_company(title)
+code, comp = _match_tw50_company(title)
 
-                if code:
+if code:
 
-                    seen_titles.add(title)
+seen_titles.add(title)
 
-                    real_src = (src_el.text.strip() if (src_el is not None and src_el.text) else "財經媒體")
+real_src = (src_el.text.strip() if (src_el is not None and src_el.text) else "財經媒體")
 
-                    candidates.append({
+candidates.append({
 
-                        "code": code, "company": comp, "title": title,
+"code": code, "company": comp, "title": title,
 
-                        "url": link, "source": real_src,
+"url": link, "source": real_src,
 
-                        "pub": pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else "",
+"pub": pub_dt.strftime("%Y/%m/%d %H:%M") if pub_dt else "",
 
-                        "pub_ts": int(pub_dt.timestamp()) if pub_dt else 0,
+"pub_ts": int(pub_dt.timestamp()) if pub_dt else 0,
 
-                    })
+})
 
-    except Exception:
+except Exception:
 
-        pass
+pass
 
 
 
-    candidates.sort(key=lambda x: x["pub_ts"], reverse=True)
+candidates.sort(key=lambda x: x["pub_ts"], reverse=True)
 
-    selected, used_codes = [], set()
+selected, used_codes = [], set()
 
-    for c in candidates:
+for c in candidates:
 
-        if len(selected) >= max_count:
+if len(selected) >= max_count:
 
-            break
+break
 
-        if c["code"] in used_codes:
+if c["code"] in used_codes:
 
-            continue
+continue
 
-        selected.append(c)
+selected.append(c)
 
-        used_codes.add(c["code"])
+used_codes.add(c["code"])
 
-    return selected
+return selected
 
 
 
@@ -4924,134 +4924,133 @@ def fetch_tw50_ir_news(start_iso, end_iso, max_count=8):
 
 def build_external_ai_prompt(briefing):
 
-    target_d = briefing["target_d"]
+target_d = briefing["target_d"]
 
-    tw_c = briefing["tw_card"]
+tw_c = briefing["tw_card"]
 
-    fl = briefing["flow"]
+fl = briefing["flow"]
 
-    mg = briefing["margin"]
+mg = briefing["margin"]
 
-    mg5 = briefing["margin_5d"]
+mg5 = briefing["margin_5d"]
 
-    op = briefing["oi_pcr"]
+op = briefing["oi_pcr"]
 
-    us = briefing["us"]
+us = briefing["us"]
 
-    news_list = briefing["news_list"]
+news_list = briefing["news_list"]
 
-    ir_list = briefing.get("ir_list", [])
-
-
-
-    if news_list:
-
-        news_lines = []
-
-        for idx, n in enumerate(news_list, 1):
-
-            pub_info = f"｜發布時間：{n['pub']}" if n.get("pub") else ""
-
-            hot_info = f"｜跨媒體共識：{n['consensus']}家" if n.get("consensus", 1) >= 2 else ""
-
-            news_lines.append(
-
-                f"{idx}. [{n['title']}]({n['url']}) （媒體：{n['source']}{pub_info}{hot_info}｜網址：{n['url']}）"
-
-            )
-
-        news_sec = "\n".join(news_lines)
-
-    else:
-
-        news_sec = "1. （目前區間內未擷取到新聞網址）"
+ir_list = briefing.get("ir_list", [])
 
 
 
-    if ir_list:
+if news_list:
 
-        ir_lines = []
+news_lines = []
 
-        for idx, it in enumerate(ir_list, 1):
+for idx, n in enumerate(news_list, 1):
 
-            pub_info = f"｜發布時間：{it['pub']}" if it.get("pub") else ""
+pub_info = f"｜發布時間：{n['pub']}" if n.get("pub") else ""
 
-            ir_lines.append(
+hot_info = f"｜跨媒體共識：{n['consensus']}家" if n.get("consensus", 1) >= 2 else ""
 
-                f"{idx}. 【{it['code']} {it['company']}】[{it['title']}]({it['url']}) （媒體：{it['source']}{pub_info}｜網址：{it['url']}）"
+news_lines.append(
 
-            )
+f"{idx}. [{n['title']}]({n['url']}) （媒體：{n['source']}{pub_info}{hot_info}｜網址：{n['url']}）"
 
-        ir_sec = "\n".join(ir_lines)
+)
 
-    else:
+news_sec = "\n".join(news_lines)
 
-        ir_sec = "（本區間內無 0050 成分股召開法說會之公開新聞）"
+else:
 
-
-
-    if mg.get("ok"):
-
-        m_pct = mg.get("margin_chg_pct")
-
-        if m_pct is not None:
-
-            m_pct_txt = f"增加 {abs(m_pct):.2f}%" if m_pct >= 0 else f"減少 {abs(m_pct):.2f}%"
-
-            m_pct_part = f"，變動幅度：{m_pct_txt}"
-
-        else:
-
-            m_pct_part = ""
-
-        m_avg_str = (
-
-            f"｜五日平均餘額 {mg5['m_bal_avg']:,.2f} 億、五日平均增減 {mg5['m_chg_avg']:+.2f} 億"
-
-            if mg5.get("m_bal_avg") is not None else ""
-
-        )
-
-        s_avg_str = (
-
-            f"｜五日平均餘額 {mg5['s_bal_avg']:,.0f} 張、五日平均增減 {mg5['s_chg_avg']:+,.0f} 張"
-
-            if mg5.get("s_bal_avg") is not None else ""
-
-        )
-
-        maint_part = f"｜大盤維持率 {mg['maint_ratio']:.1f}%" if mg.get("maint_ratio") is not None else ""
-
-        margin_line = (
-
-            f"- 融資餘額：{mg['margin_yi']:,.2f} 億（日增減 {mg['margin_chg_yi']:+.2f} 億{m_pct_part}{m_avg_str}{maint_part}）｜"
-
-            f"融券：{mg['short_lots']:,d} 張（日增減 {mg['short_chg_lots']:+,d} 張{s_avg_str}）"
-
-        )
-
-    else:
-
-        margin_line = "- 融資餘額：未取得（日增減：未取得｜變動幅度：未取得｜五日平均：未取得）｜融券：未取得（日增減：未取得｜五日平均：未取得）"
+news_sec = "1. （目前區間內未擷取到新聞網址）"
 
 
 
-    fx_oi_str = op.get("fx_label", "未取得")
+if ir_list:
+
+ir_lines = []
+
+for idx, it in enumerate(ir_list, 1):
+
+pub_info = f"｜發布時間：{it['pub']}" if it.get("pub") else ""
+
+ir_lines.append(
+
+f"{idx}. 【{it['code']} {it['company']}】[{it['title']}]({it['url']}) （媒體：{it['source']}{pub_info}｜網址：{it['url']}）"
+
+)
+
+ir_sec = "\n".join(ir_lines)
+
+else:
+
+ir_sec = "（本區間內無 0050 成分股召開法說會之公開新聞）"
 
 
 
-    prompt_text = f"""# 角色
+if mg.get("ok"):
+
+m_pct = mg.get("margin_chg_pct")
+
+if m_pct is not None:
+
+m_pct_txt = f"增加 {abs(m_pct):.2f}%" if m_pct >= 0 else f"減少 {abs(m_pct):.2f}%"
+
+m_pct_part = f"，變動幅度：{m_pct_txt}"
+
+else:
+
+m_pct_part = ""
+
+m_avg_str = (
+
+f"｜五日平均餘額 {mg5['m_bal_avg']:,.2f} 億、五日平均增減 {mg5['m_chg_avg']:+.2f} 億"
+
+if mg5.get("m_bal_avg") is not None else ""
+
+)
+
+s_avg_str = (
+
+f"｜五日平均餘額 {mg5['s_bal_avg']:,.0f} 張、五日平均增減 {mg5['s_chg_avg']:+,.0f} 張"
+
+if mg5.get("s_bal_avg") is not None else ""
+
+)
+
+maint_part = f"｜大盤維持率 {mg['maint_ratio']:.1f}%" if mg.get("maint_ratio") is not None else ""
+
+margin_line = (
+
+f"- 融資餘額：{mg['margin_yi']:,.2f} 億（日增減 {mg['margin_chg_yi']:+.2f} 億{m_pct_part}{m_avg_str}{maint_part}）｜"
+
+f"融券：{mg['short_lots']:,d} 張（日增減 {mg['short_chg_lots']:+,d} 張{s_avg_str}）"
+
+)
+
+else:
+
+margin_line = "- 融資餘額：未取得（日增減：未取得｜變動幅度：未取得｜五日平均：未取得）｜融券：未取得（日增減：未取得｜五日平均：未取得）"
+
+
+
+fx_oi_str = op.get("fx_label", "未取得")
+
+
+
+prompt_text = f"""# 角色
 
 「請擔任專業的台股短線策略分析師。根據我給的資料，為我分析下一個交易日的台股大盤走勢。
 
 請依序評估以下四個維度：
 
-1. 國際盤連動：最新美股四大指數表現、費城半導體指數漲跌幅，以及台積電 ADR 與台指期夜盤的收盤狀況。
-2. 籌碼面動向：最近一日外資、投信、自營商的現貨買賣超金額，以及外資在台指期未平倉淨口數、融資融券的增減變化。
-3. 技術面位階：加權指數目前相對於 5 日線、月線、季線的位置，以及量價關係是否背離。
-4. 題材與風險：近期強勢主流族群（如 AI、半導體、重電或金融等），以及明天的重大財經事件或 0050 成分股法說會。
-5. 資金面:
-
+國際盤連動：最新美股四大指數表現、費城半導體指數漲跌幅，以及台積電 ADR 與台指期夜盤的收盤狀況。
+籌碼面動向：最近一日外資、投信、自營商的現貨買賣超金額，以及外資在台指期未平倉淨口數、融資融券的增減變化。
+技術面位階：加權指數目前相對於 5 日線、月線、季線的位置，以及量價關係是否背離。
+題材與風險：近期強勢主流族群（如 AI、半導體、重電或金融等），以及明天的重大財經事件或 0050 成分股法說會。
+資金面:
 =>從匯率去看資金動向
 
 =>看市場的分別流入什麼市場?流出什麼市場?
@@ -5066,11 +5065,10 @@ def build_external_ai_prompt(briefing):
 
 # 硬性規則
 
-1. 新聞：放棄 Google News RSS 的加密重導向網址直接命令 AI改用「標題＋關鍵字」搜尋；讀不到的網址請用「標題＋媒體名稱」搜尋同一則報導，並從中挑出你覺得對於台股市場最有影響力的5篇去分析。 仍然讀不到的，標註「僅憑標題／未能讀取」，不得編造內容。
-2. 所有論點必須引用下方提供的具體數字（例如「外資 -35.4 億」「收盤低於 5MA 1.2%」），禁止空泛形容，若提供資料過少，不足於提供分析使用，可自行上網搜尋，但需標示哪些是你去另外找的。
-3. 區分「事實」與「推論」。
-4. 不給單一「買／不買」標籤，要給「條件式」結論：在什麼價位或條件下可以買、什麼條件下不要買、何處停損。
-
+新聞：放棄 Google News RSS 的加密重導向網址直接命令 AI改用「標題＋關鍵字」搜尋；讀不到的網址請用「標題＋媒體名稱」搜尋同一則報導，並從中挑出你覺得對於台股市場最有影響力的5篇去分析。 仍然讀不到的，標註「僅憑標題／未能讀取」，不得編造內容。
+所有論點必須引用下方提供的具體數字（例如「外資 -35.4 億」「收盤低於 5MA 1.2%」），禁止空泛形容，若提供資料過少，不足於提供分析使用，可自行上網搜尋，但需標示哪些是你去另外找的。
+區分「事實」與「推論」。
+不給單一「買／不買」標籤，要給「條件式」結論：在什麼價位或條件下可以買、什麼條件下不要買、何處停損。
 
 
 # 輸入資料
@@ -5089,36 +5087,32 @@ def build_external_ai_prompt(briefing):
 
 ## C. 籌碼面（上市，億元）
 
-- 外資現貨：當日 {fl['f1']:+.2f} 億｜近 5 日 {fl['f5']:+.2f} 億｜近 10 日 {fl['f10']:+.2f} 億
-- 投信：當日 {fl['t1']:+.2f} 億｜近 5 日 {fl['t5']:+.2f} 億
-- 自營商：當日 {fl['z1']:+.2f} 億
-
+外資現貨：當日 {fl['f1']:+.2f} 億｜近 5 日 {fl['f5']:+.2f} 億｜近 10 日 {fl['f10']:+.2f} 億
+投信：當日 {fl['t1']:+.2f} 億｜近 5 日 {fl['t5']:+.2f} 億
+自營商：當日 {fl['z1']:+.2f} 億
 {margin_line}
 
-- 外資期貨未平倉數量以及今日變化量：{fx_oi_str}
-
+外資期貨未平倉數量以及今日變化量：{fx_oi_str}
 
 
 ## D. 技術面
 
 加權指數（^TWII）：
 
-- 趨勢與均線位階：{tw_c['trend_fact']}
-- 量能變化：{tw_c['vol_fact']}
-- K 棒結構：{tw_c['kbar_fact']}
-- 關鍵價位：{tw_c['levels_fact']}
-- 條件式支撐壓力：{tw_c['cond_fact']}
-
+趨勢與均線位階：{tw_c['trend_fact']}
+量能變化：{tw_c['vol_fact']}
+K 棒結構：{tw_c['kbar_fact']}
+關鍵價位：{tw_c['levels_fact']}
+條件式支撐壓力：{tw_c['cond_fact']}
 
 
 ## E. 隔夜國際市場(數值，變化%)
 
-- 費半：{us['sox_close']:,.2f}（{us['sox_pct']:+.2f}%）
-- 台積電 ADR：{us['tsm_close']:,.2f}（{us['tsm_pct']:+.2f}%）
-- VIX：{us['vix_close']:.2f}（{us['vix_pct']:+.2f}%）
-- 美債 10Y 殖利率：{us['tnx_close']:.2f}%（{us['tnx_pct']:+.2f}%）
-- 台美匯率：{us['fx_close']:.2f}（{us['fx_chg']:+.3f} / {us['fx_pct']:+.2f}%）
-
+費半：{us['sox_close']:,.2f}（{us['sox_pct']:+.2f}%）
+台積電 ADR：{us['tsm_close']:,.2f}（{us['tsm_pct']:+.2f}%）
+VIX：{us['vix_close']:.2f}（{us['vix_pct']:+.2f}%）
+美債 10Y 殖利率：{us['tnx_close']:.2f}%（{us['tnx_pct']:+.2f}%）
+台美匯率：{us['fx_close']:.2f}（{us['fx_chg']:+.3f} / {us['fx_pct']:+.2f}%）
 
 
 ## F. 0050 成分股法說會動態（區間內，共 {len(ir_list)} 則）
@@ -5177,44 +5171,42 @@ def build_external_ai_prompt(briefing):
 
 
 
-- 基準情境（機率估計）：…
-- 偏多情境（機率估計）：…
-- 偏空情境（機率估計）：…
-- 三者最關鍵的分歧訊號：…
-
+基準情境（機率估計）：…
+偏多情境（機率估計）：…
+偏空情境（機率估計）：…
+三者最關鍵的分歧訊號：…
 
 
 ## 六、風險與資料限制
 
-- 本次分析哪些來源讀取失敗或只憑標題
-- 缺值與異常值優先去網路找尋正確數據不得推論；如資料依舊缺失則標記說(缺值或異常)
-- 市場上你認為還有甚麼還未反映在價格裡面的利多或利空消息，在此處提出來，警示我目前市場上還有什麼風險"""
-
-    return prompt_text
+本次分析哪些來源讀取失敗或只憑標題
+缺值與異常值優先去網路找尋正確數據不得推論；如資料依舊缺失則標記說(缺值或異常)
+市場上你認為還有甚麼還未反映在價格裡面的利多或利空消息，在此處提出來，警示我目前市場上還有什麼風險"""
+return prompt_text
 
 
 
 def render_ask_ai_buttons_html(prompt_text):
 
-    encoded_q = urllib.parse.quote(prompt_text)
+encoded_q = urllib.parse.quote(prompt_text)
 
-    gpt_url = f"https://chatgpt.com/?q={encoded_q}"
+gpt_url = f"https://chatgpt.com/?q={encoded_q}"
 
-    claude_url = f"https://claude.ai/new?q={encoded_q}"
+claude_url = f"https://claude.ai/new?q={encoded_q}"
 
-    gemini_url = "https://gemini.google.com/app"
+gemini_url = "https://gemini.google.com/app"
 
-    prompt_json = json.dumps(prompt_text)
+prompt_json = json.dumps(prompt_text)
 
 
 
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 
 body{{margin:0;background:transparent;font-family:-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#ffffff}}
 
 .ai-bar{{background:linear-gradient(90deg,rgba(255,200,61,.16),rgba(139,92,246,.20));border:1.5px solid rgba(255,200,61,.65);
 
-  border-radius:14px;padding:13px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}}
+border-radius:14px;padding:13px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}}
 
 .ai-title{{font-weight:800;color:#FFC83D;font-size:1.05rem;display:flex;flex-direction:column;gap:4px}}
 
@@ -5224,9 +5216,9 @@ body{{margin:0;background:transparent;font-family:-apple-system,"Noto Sans TC","
 
 .ai-btn{{display:inline-flex;align-items:center;gap:7px;padding:9px 16px;border-radius:10px;font-weight:800;font-size:.95rem;
 
-  text-decoration:none;color:#fff;cursor:pointer;border:1px solid rgba(255,255,255,.25);transition:all .15s ease;
+text-decoration:none;color:#fff;cursor:pointer;border:1px solid rgba(255,255,255,.25);transition:all .15s ease;
 
-  box-shadow:0 4px 12px rgba(0,0,0,.35);font-family:inherit}}
+box-shadow:0 4px 12px rgba(0,0,0,.35);font-family:inherit}}
 
 .ai-btn:hover{{transform:translateY(-2px);filter:brightness(1.12)}}
 
@@ -5244,27 +5236,27 @@ body{{margin:0;background:transparent;font-family:-apple-system,"Noto Sans TC","
 
 <div class="ai-bar">
 
-  <div class="ai-title">
+<div class="ai-title">
 
-    <span>🚀 一鍵問問 AI（已自動替換為最新 10 則新聞、0050 法說會、籌碼與技術面數據）</span>
+<span>🚀 一鍵問問 AI（已自動替換為最新 10 則新聞、0050 法說會、籌碼與技術面數據）</span>
 
-    <small>GPT／Claude 點擊即自動帶入對話框；Gemini 因 Google 官方不開放網址填入，點擊時已自動複製提示詞，進頁面直接按 Ctrl+V 貼上即可送出</small>
+<small>GPT／Claude 點擊即自動帶入對話框；Gemini 因 Google 官方不開放網址填入，點擊時已自動複製提示詞，進頁面直接按 Ctrl+V 貼上即可送出</small>
 
-  </div>
+</div>
 
-  <div class="btn-group">
+<div class="btn-group">
 
-    <button type="button" class="ai-btn btn-gpt" onclick="openAI('gpt')">💬 問問 GPT</button>
+<button type="button" class="ai-btn btn-gpt" onclick="openAI('gpt')">💬 問問 GPT</button>
 
-    <button type="button" class="ai-btn btn-gemini" onclick="openAI('gemini')">✨ 問問 Gemini</button>
+<button type="button" class="ai-btn btn-gemini" onclick="openAI('gemini')">✨ 問問 Gemini</button>
 
-    <button type="button" class="ai-btn btn-claude" onclick="openAI('claude')">🧠 問問 Claude</button>
+<button type="button" class="ai-btn btn-claude" onclick="openAI('claude')">🧠 問問 Claude</button>
 
-    <button type="button" class="ai-btn btn-copy" onclick="openAI('copy')">📋 僅複製提示詞</button>
+<button type="button" class="ai-btn btn-copy" onclick="openAI('copy')">📋 僅複製提示詞</button>
 
-  </div>
+</div>
 
-  <div id="toast"></div>
+<div id="toast"></div>
 
 </div>
 
@@ -5274,11 +5266,11 @@ const PROMPT_TEXT = {prompt_json};
 
 const URL_MAP = {{
 
-  gpt: {json.dumps(gpt_url)},
+gpt: {json.dumps(gpt_url)},
 
-  gemini: {json.dumps(gemini_url)},
+gemini: {json.dumps(gemini_url)},
 
-  claude: {json.dumps(claude_url)}
+claude: {json.dumps(claude_url)}
 
 }};
 
@@ -5286,37 +5278,37 @@ const URL_MAP = {{
 
 function syncCopyText(text) {{
 
-  const ta = document.createElement('textarea');
+const ta = document.createElement('textarea');
 
-  ta.value = text;
+ta.value = text;
 
-  ta.setAttribute('readonly', '');
+ta.setAttribute('readonly', '');
 
-  ta.style.position = 'fixed';
+ta.style.position = 'fixed';
 
-  ta.style.top = '0';
+ta.style.top = '0';
 
-  ta.style.left = '0';
+ta.style.left = '0';
 
-  ta.style.opacity = '0';
+ta.style.opacity = '0';
 
-  document.body.appendChild(ta);
+document.body.appendChild(ta);
 
-  ta.focus();
+ta.focus();
 
-  ta.select();
+ta.select();
 
-  ta.setSelectionRange(0, text.length);
+ta.setSelectionRange(0, text.length);
 
-  try {{ document.execCommand('copy'); }} catch (e) {{}}
+try {{ document.execCommand('copy'); }} catch (e) {{}}
 
-  document.body.removeChild(ta);
+document.body.removeChild(ta);
 
-  if (navigator.clipboard && navigator.clipboard.writeText) {{
+if (navigator.clipboard && navigator.clipboard.writeText) {{
 
-    try {{ navigator.clipboard.writeText(text); }} catch (e) {{}}
+try {{ navigator.clipboard.writeText(text); }} catch (e) {{}}
 
-  }}
+}}
 
 }}
 
@@ -5324,35 +5316,35 @@ function syncCopyText(text) {{
 
 function openAI(mode) {{
 
-  syncCopyText(PROMPT_TEXT);
+syncCopyText(PROMPT_TEXT);
 
 
 
-  const t = document.getElementById('toast');
+const t = document.getElementById('toast');
 
-  if (mode === 'copy') {{
+if (mode === 'copy') {{
 
-    t.innerText = '✅ 已成功複製最新提示詞到剪貼簿！';
+t.innerText = '✅ 已成功複製最新提示詞到剪貼簿！';
 
-    t.style.display = 'block';
+t.style.display = 'block';
 
-    return;
+return;
 
-  }}
+}}
 
-  if (mode === 'gemini') {{
+if (mode === 'gemini') {{
 
-    t.innerText = '✅ 已自動複製提示詞！正在開啟 Gemini，進入後請直接按 Ctrl+V 貼上送出。';
+t.innerText = '✅ 已自動複製提示詞！正在開啟 Gemini，進入後請直接按 Ctrl+V 貼上送出。';
 
-  }} else {{
+}} else {{
 
-    t.innerText = '✅ 已同步複製提示詞並正在開啟對話視窗（若網址過長被截斷，直接按 Ctrl+V 貼上即可）！';
+t.innerText = '✅ 已同步複製提示詞並正在開啟對話視窗（若網址過長被截斷，直接按 Ctrl+V 貼上即可）！';
 
-  }}
+}}
 
-  t.style.display = 'block';
+t.style.display = 'block';
 
-  window.open(URL_MAP[mode], '_blank', 'noopener,noreferrer');
+window.open(URL_MAP[mode], '_blank', 'noopener,noreferrer');
 
 }}
 
@@ -5362,443 +5354,439 @@ function openAI(mode) {{
 
 def _render_snapshot_cards(us_info):
 
-    def _chg_html(pct_val, extra_chg=None):
+def _chg_html(pct_val, extra_chg=None):
 
-        c = UP if pct_val >= 0 else DN
+c = UP if pct_val >= 0 else DN
 
-        arr = "▲" if pct_val > 0 else ("▼" if pct_val < 0 else "—")
+arr = "▲" if pct_val > 0 else ("▼" if pct_val < 0 else "—")
 
-        if extra_chg is not None:
+if extra_chg is not None:
 
-            return f"<div class='snap-chg' style='color:{c}'>{arr} {extra_chg:+.2f}（{pct_val:+.2f}%）</div>"
+return f"<div class='snap-chg' style='color:{c}'>{arr} {extra_chg:+.2f}（{pct_val:+.2f}%）</div>"
 
-        return f"<div class='snap-chg' style='color:{c}'>{arr} {pct_val:+.2f}%</div>"
+return f"<div class='snap-chg' style='color:{c}'>{arr} {pct_val:+.2f}%</div>"
 
 
 
-    cards_html = f"""
+cards_html = f"""
 
-    <div class="snap-grid">
+<div class="snap-grid">
 
-      <div class="snap-card">
+<div class="snap-card">
 
-        <div class="snap-lbl">費半</div>
+<div class="snap-lbl">費半</div>
 
-        <div class="snap-val">{us_info['sox_close']:,.2f}</div>
+<div class="snap-val">{us_info['sox_close']:,.2f}</div>
 
-        {_chg_html(us_info['sox_pct'])}
+{_chg_html(us_info['sox_pct'])}
 
-      </div>
+</div>
 
-      <div class="snap-card">
+<div class="snap-card">
 
-        <div class="snap-lbl">台積電 ADR</div>
+<div class="snap-lbl">台積電 ADR</div>
 
-        <div class="snap-val">{us_info['tsm_close']:,.2f}</div>
+<div class="snap-val">{us_info['tsm_close']:,.2f}</div>
 
-        {_chg_html(us_info['tsm_pct'])}
+{_chg_html(us_info['tsm_pct'])}
 
-      </div>
+</div>
 
-      <div class="snap-card">
+<div class="snap-card">
 
-        <div class="snap-lbl">VIX</div>
+<div class="snap-lbl">VIX</div>
 
-        <div class="snap-val">{us_info['vix_close']:,.2f}</div>
+<div class="snap-val">{us_info['vix_close']:,.2f}</div>
 
-        {_chg_html(us_info['vix_pct'])}
+{_chg_html(us_info['vix_pct'])}
 
-      </div>
+</div>
 
-      <div class="snap-card">
+<div class="snap-card">
 
-        <div class="snap-lbl">美債 10Y 殖利率</div>
+<div class="snap-lbl">美債 10Y 殖利率</div>
 
-        <div class="snap-val">{us_info['tnx_close']:.2f}%</div>
+<div class="snap-val">{us_info['tnx_close']:.2f}%</div>
 
-        {_chg_html(us_info['tnx_pct'])}
+{_chg_html(us_info['tnx_pct'])}
 
-      </div>
+</div>
 
-      <div class="snap-card">
+<div class="snap-card">
 
-        <div class="snap-lbl">匯率 (USD/TWD)</div>
+<div class="snap-lbl">匯率 (USD/TWD)</div>
 
-        <div class="snap-val">{us_info['fx_close']:.2f}</div>
+<div class="snap-val">{us_info['fx_close']:.2f}</div>
 
-        {_chg_html(us_info['fx_pct'], extra_chg=us_info['fx_chg'])}
+{_chg_html(us_info['fx_pct'], extra_chg=us_info['fx_chg'])}
 
-      </div>
+</div>
 
-    </div>
+</div>
 
-    """
+"""
 
-    st.markdown(cards_html, unsafe_allow_html=True)
+st.markdown(cards_html, unsafe_allow_html=True)
 
 
 
 def _render_tech_card_box(title_label, card):
 
-    if not card:
+if not card:
 
-        st.warning(f"{title_label} 資料不足，無法產生技術面事實卡。")
+st.warning(f"{title_label} 資料不足，無法產生技術面事實卡。")
 
-        return
+return
 
-    html = f"""
+html = f"""
 
-    <div class="fact-box">
+<div class="fact-box">
 
-      <div style="font-size:1.05rem;font-weight:800;color:#ffffff;margin-bottom:6px">
+<div style="font-size:1.05rem;font-weight:800;color:#ffffff;margin-bottom:6px">
 
-        📊 {title_label}（基準日：{card['date_str']}）
+📊 {title_label}（基準日：{card['date_str']}）
 
-      </div>
+</div>
 
-      <div><b>• 趨勢與均線位階：</b>{card['trend_fact']}</div>
+<div><b>• 趨勢與均線位階：</b>{card['trend_fact']}</div>
 
-      <div><b>• 量能變化：</b>{card['vol_fact']}</div>
+<div><b>• 量能變化：</b>{card['vol_fact']}</div>
 
-      <div><b>• K 棒結構：</b>{card['kbar_fact']}</div>
+<div><b>• K 棒結構：</b>{card['kbar_fact']}</div>
 
-      <div><b>• 關鍵價位：</b>{card['levels_fact']}</div>
+<div><b>• 關鍵價位：</b>{card['levels_fact']}</div>
 
-      <div><b>• 條件式支撐壓力：</b>{card['cond_fact']}</div>
+<div><b>• 條件式支撐壓力：</b>{card['cond_fact']}</div>
 
-    </div>
+</div>
 
-    """
+"""
 
-    st.markdown(html, unsafe_allow_html=True)
+st.markdown(html, unsafe_allow_html=True)
 
 
 
 def briefing_page():
 
-    with st.container(key="vote_card"):
+with st.container(key="vote_card"):
 
-        st.markdown(
+st.markdown(
 
-            "<div class='fl-h'>晨會"
+"<div class='fl-h'>晨會"
 
-            "<small>08:30 盤前簡報 & 一鍵問問 AI（自動彙整兩次晨會區間內 10 則高影響力新聞、0050 法說會、上市籌碼與大盤技術面）</small></div>",
+"<small>08:30 盤前簡報 & 一鍵問問 AI（自動彙整兩次晨會區間內 10 則高影響力新聞、0050 法說會、上市籌碼與大盤技術面）</small></div>",
 
-            unsafe_allow_html=True,
+unsafe_allow_html=True,
 
-        )
+)
 
-        with st.spinner("正在載入晨會簡報、證交所官方日線與成交金額、籌碼、跨媒體焦點新聞與 0050 法說會…"):
+with st.spinner("正在載入晨會簡報、證交所官方日線與成交金額、籌碼、跨媒體焦點新聞與 0050 法說會…"):
 
-            tw_df = load_taiex_daily_verified()
+tw_df = load_taiex_daily_verified()
 
-            flows_all = last_15_flows()
+flows_all = last_15_flows()
 
 
 
-        if tw_df.empty:
+if tw_df.empty:
 
-            st.error("無法取得台股歷史日線資料，請稍後再試。")
+st.error("無法取得台股歷史日線資料，請稍後再試。")
 
-            return
+return
 
 
 
-        sched = get_schedule_state(tw_df)
+sched = get_schedule_state(tw_df)
 
-        if sched["banner_state"] == "live":
+if sched["banner_state"] == "live":
 
-            st.success(sched["banner_msg"])
+st.success(sched["banner_msg"])
 
-        elif sched["banner_state"] == "waiting":
+elif sched["banner_state"] == "waiting":
 
-            st.info(sched["banner_msg"])
+st.info(sched["banner_msg"])
 
-        else:
+else:
 
-            st.warning(sched["banner_msg"])
+st.warning(sched["banner_msg"])
 
 
 
-        c1, c2 = st.columns([1, 1], vertical_alignment="bottom")
+c1, c2 = st.columns([1, 1], vertical_alignment="bottom")
 
-        archive_dates = sched["archive_dates"]
+archive_dates = sched["archive_dates"]
 
-        sel_d = c1.selectbox(
+sel_d = c1.selectbox(
 
-            "📅 選擇晨會交易日",
+"📅 選擇晨會交易日",
 
-            archive_dates,
+archive_dates,
 
-            format_func=lambda d: f"{d:%Y/%m/%d}（週{WD[d.weekday()]}）",
+format_func=lambda d: f"{d:%Y/%m/%d}（週{WD[d.weekday()]}）",
 
-        )
+)
 
 
 
-        prev_candidates = [d for d in _index_dates(tw_df) if d < sel_d]
+prev_candidates = [d for d in _index_dates(tw_df) if d < sel_d]
 
-        prev_d = max(prev_candidates) if prev_candidates else (sel_d - timedelta(days=1))
+prev_d = max(prev_candidates) if prev_candidates else (sel_d - timedelta(days=1))
 
-        news_start_dt = TZ.localize(datetime.combine(prev_d, dtime(8, 30)))
+news_start_dt = TZ.localize(datetime.combine(prev_d, dtime(8, 30)))
 
-        news_end_dt = TZ.localize(datetime.combine(sel_d, dtime(8, 30)))
+news_end_dt = TZ.localize(datetime.combine(sel_d, dtime(8, 30)))
 
-        gap_hours = int((news_end_dt - news_start_dt).total_seconds() // 3600)
+gap_hours = int((news_end_dt - news_start_dt).total_seconds() // 3600)
 
-        c2.info(f"📰 新聞與法說會自動擷取區間：{prev_d:%m/%d} 08:30 ～ {sel_d:%m/%d} 08:30（共 {gap_hours} 小時）")
+c2.info(f"📰 新聞與法說會自動擷取區間：{prev_d:%m/%d} 08:30 ～ {sel_d:%m/%d} 08:30（共 {gap_hours} 小時）")
 
 
 
-        tw_card = compute_tech_fact_card(tw_df, sel_d, "加權指數 (^TWII)")
+tw_card = compute_tech_fact_card(tw_df, sel_d, "加權指數 (^TWII)")
 
-        if not tw_card:
+if not tw_card:
 
-            st.warning("所選日期的歷史資料不足以計算技術指標。")
+st.warning("所選日期的歷史資料不足以計算技術指標。")
 
-            return
+return
 
 
 
-        sub_flows = [x for x in flows_all if x["dt"] < sel_d] or flows_all
+sub_flows = [x for x in flows_all if x["dt"] < sel_d] or flows_all
 
-        if sub_flows:
+if sub_flows:
 
-            f_last = sub_flows[-1]
+f_last = sub_flows[-1]
 
-            f1 = f_last["外資"] / 1e8
+f1 = f_last["外資"] / 1e8
 
-            t1 = f_last["投信"] / 1e8
+t1 = f_last["投信"] / 1e8
 
-            z1 = f_last["自營"] / 1e8
+z1 = f_last["自營"] / 1e8
 
-            f5 = sum(x["外資"] for x in sub_flows[-5:]) / 1e8
+f5 = sum(x["外資"] for x in sub_flows[-5:]) / 1e8
 
-            f10 = sum(x["外資"] for x in sub_flows[-10:]) / 1e8
+f10 = sum(x["外資"] for x in sub_flows[-10:]) / 1e8
 
-            t5 = sum(x["投信"] for x in sub_flows[-5:]) / 1e8
+t5 = sum(x["投信"] for x in sub_flows[-5:]) / 1e8
 
-            ref_ymd = f_last["ymd"]
+ref_ymd = f_last["ymd"]
 
-        else:
+else:
 
-            f1 = t1 = z1 = f5 = f10 = t5 = 0.0
+f1 = t1 = z1 = f5 = f10 = t5 = 0.0
 
-            ref_ymd = sel_d.strftime("%Y%m%d")
+ref_ymd = sel_d.strftime("%Y%m%d")
 
 
 
-        recent_5 = sub_flows[-5:] if sub_flows else []
+recent_5 = sub_flows[-5:] if sub_flows else []
 
-        m_bals_5 = [x["融資餘額"] for x in recent_5 if x.get("融資餘額") is not None]
+m_bals_5 = [x["融資餘額"] for x in recent_5 if x.get("融資餘額") is not None]
 
-        m_chgs_5 = [x["融資"] for x in recent_5 if x.get("融資") is not None]
+m_chgs_5 = [x["融資"] for x in recent_5 if x.get("融資") is not None]
 
-        s_bals_5 = [x["融券餘額"] for x in recent_5 if x.get("融券餘額") is not None]
+s_bals_5 = [x["融券餘額"] for x in recent_5 if x.get("融券餘額") is not None]
 
-        s_chgs_5 = [x["融券"] for x in recent_5 if x.get("融券") is not None]
+s_chgs_5 = [x["融券"] for x in recent_5 if x.get("融券") is not None]
 
 
 
-        margin_5d_dict = {
+margin_5d_dict = {
 
-            "m_bal_avg": round(float(np.mean(m_bals_5)), 2) if m_bals_5 else None,
+"m_bal_avg": round(float(np.mean(m_bals_5)), 2) if m_bals_5 else None,
 
-            "m_chg_avg": round(float(np.mean(m_chgs_5)), 2) if m_chgs_5 else None,
+"m_chg_avg": round(float(np.mean(m_chgs_5)), 2) if m_chgs_5 else None,
 
-            "s_bal_avg": round(float(np.mean(s_bals_5)), 0) if s_bals_5 else None,
+"s_bal_avg": round(float(np.mean(s_bals_5)), 0) if s_bals_5 else None,
 
-            "s_chg_avg": round(float(np.mean(s_chgs_5)), 0) if s_chgs_5 else None,
+"s_chg_avg": round(float(np.mean(s_chgs_5)), 0) if s_chgs_5 else None,
 
-        }
+}
 
 
 
-        flow_dict = {
+flow_dict = {
 
-            "f1": round(f1, 2), "f5": round(f5, 2), "f10": round(f10, 2),
+"f1": round(f1, 2), "f5": round(f5, 2), "f10": round(f10, 2),
 
-            "t1": round(t1, 2), "t5": round(t5, 2), "z1": round(z1, 2),
+"t1": round(t1, 2), "t5": round(t5, 2), "z1": round(z1, 2),
 
-            "ymd": ref_ymd,
+"ymd": ref_ymd,
 
-        }
+}
 
-        margin_info = twse_margin_day(ref_ymd)
+margin_info = twse_margin_day(ref_ymd)
 
-        oi_pcr_info = fetch_taifex_oi_and_pcr_for_date(ref_ymd)
+oi_pcr_info = fetch_taifex_oi_and_pcr_for_date(ref_ymd)
 
-        us_info = fetch_overnight_us_market(sel_d)
+us_info = fetch_overnight_us_market(sel_d)
 
-        news_list = fetch_and_select_top10_news(
+news_list = fetch_and_select_top10_news(
 
-            news_start_dt.isoformat(),
+news_start_dt.isoformat(),
 
-            news_end_dt.isoformat(),
+news_end_dt.isoformat(),
 
-            max_count=MAX_NEWS_COUNT,
+max_count=MAX_NEWS_COUNT,
 
-        )
+)
 
-        ir_list = fetch_tw50_ir_news(
+ir_list = fetch_tw50_ir_news(
 
-            news_start_dt.isoformat(),
+news_start_dt.isoformat(),
 
-            news_end_dt.isoformat(),
+news_end_dt.isoformat(),
 
-            max_count=8,
+max_count=8,
 
-        )
+)
 
 
 
-        briefing = {
+briefing = {
 
-            "target_d": sel_d,
+"target_d": sel_d,
 
-            "tw_card": tw_card,
+"tw_card": tw_card,
 
-            "flow": flow_dict,
+"flow": flow_dict,
 
-            "margin": margin_info,
+"margin": margin_info,
 
-            "margin_5d": margin_5d_dict,
+"margin_5d": margin_5d_dict,
 
-            "oi_pcr": oi_pcr_info,
+"oi_pcr": oi_pcr_info,
 
-            "us": us_info,
+"us": us_info,
 
-            "news_list": news_list,
+"news_list": news_list,
 
-            "ir_list": ir_list,
+"ir_list": ir_list,
 
-        }
+}
 
 
 
-        prompt_text = build_external_ai_prompt(briefing)
+prompt_text = build_external_ai_prompt(briefing)
 
-        components.html(render_ask_ai_buttons_html(prompt_text), height=120, scrolling=False)
+components.html(render_ask_ai_buttons_html(prompt_text), height=120, scrolling=False)
 
 
 
-        with st.expander("📋 檢視／手動複製完整 AI 提示詞內容"):
+with st.expander("📋 檢視／手動複製完整 AI 提示詞內容"):
 
-            st.code(prompt_text, language="markdown")
+st.code(prompt_text, language="markdown")
 
 
 
-        st.markdown("<div style='height:0.4rem'></div>", unsafe_allow_html=True)
+st.markdown("<div style='height:0.4rem'></div>", unsafe_allow_html=True)
 
-        st.markdown("<div class='fl-h'>一、隔夜國際市場與台股籌碼快照</div>", unsafe_allow_html=True)
+st.markdown("<div class='fl-h'>一、隔夜國際市場與台股籌碼快照</div>", unsafe_allow_html=True)
 
-        _render_snapshot_cards(us_info)
+_render_snapshot_cards(us_info)
 
 
 
-        st.caption(
+st.caption(
 
-            f"📌 籌碼補充：外資當日 {flow_dict['f1']:+.2f} 億（近5日 {flow_dict['f5']:+.2f} 億）｜"
+f"📌 籌碼補充：外資當日 {flow_dict['f1']:+.2f} 億（近5日 {flow_dict['f5']:+.2f} 億）｜"
 
-            f"投信當日 {flow_dict['t1']:+.2f} 億（近5日 {flow_dict['t5']:+.2f} 億）｜"
+f"投信當日 {flow_dict['t1']:+.2f} 億（近5日 {flow_dict['t5']:+.2f} 億）｜"
 
-            f"自營商當日 {flow_dict['z1']:+.2f} 億｜{margin_info.get('label', '融資融券：未取得')}｜"
+f"自營商當日 {flow_dict['z1']:+.2f} 億｜{margin_info.get('label', '融資融券：未取得')}｜"
 
-            f"外資期貨：{oi_pcr_info.get('fx_label', '未取得')}"
+f"外資期貨：{oi_pcr_info.get('fx_label', '未取得')}"
 
-        )
+)
 
 
 
-        st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
 
-        st.markdown("<div class='fl-h'>二、技術面數據摘要</div>", unsafe_allow_html=True)
+st.markdown("<div class='fl-h'>二、技術面數據摘要</div>", unsafe_allow_html=True)
 
-        _render_tech_card_box("加權指數 (^TWII)", tw_card)
+_render_tech_card_box("加權指數 (^TWII)", tw_card)
 
 
 
-        st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
 
-        st.markdown(f"<div class='fl-h'>三、最新精選白名單財經新聞（共 {len(news_list)} 則）</div>", unsafe_allow_html=True)
+st.markdown(f"<div class='fl-h'>三、最新精選白名單財經新聞（共 {len(news_list)} 則）</div>", unsafe_allow_html=True)
 
-        if not news_list:
+if not news_list:
 
-            st.info("目前區間內未抓取到符合條件的新聞。")
+st.info("目前區間內未抓取到符合條件的新聞。")
 
-        else:
+else:
 
-            for idx, n in enumerate(news_list, 1):
+for idx, n in enumerate(news_list, 1):
 
-                pub_txt = f"<span>🕒 {n['pub']}</span>" if n.get("pub") else ""
+pub_txt = f"<span>🕒 {n['pub']}</span>" if n.get("pub") else ""
 
-                hot_badge = f"<span class='badge-hot'>🔥 跨媒體共識 ({n['consensus']}家)</span>" if n.get("consensus", 1) >= 2 else ""
+hot_badge = f"<span class='badge-hot'>🔥 跨媒體共識 ({n['consensus']}家)</span>" if n.get("consensus", 1) >= 2 else ""
 
-                st.markdown(
+st.markdown(
 
-                    f"""<div class="news-item">
+f"""<div class="news-item">
 
-                        <a href="{n['url']}" target="_blank" rel="noopener noreferrer">{idx}. {n['title']} ↗</a>
+<a href="{n['url']}" target="_blank" rel="noopener noreferrer">{idx}. {n['title']} ↗</a>
 
-                        <div class="news-meta">
+<div class="news-meta">
 
-                            {hot_badge}
+{hot_badge}
 
-                            <span class="badge">{n['source']}</span>
+<span class="badge">{n['source']}</span>
 
-                            <span class="badge">{n['cluster_name']}</span>
+<span class="badge">{n['cluster_name']}</span>
 
-                            {pub_txt}
+{pub_txt}
 
-                        </div>
+</div>
 
-                    </div>""",
+</div>""",
 
-                    unsafe_allow_html=True,
+unsafe_allow_html=True,
 
-                )
+)
 
 
 
-        st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
 
-        st.markdown(f"<div class='fl-h'>四、0050 成分股法說會動態（共 {len(ir_list)} 則）</div>", unsafe_allow_html=True)
+st.markdown(f"<div class='fl-h'>四、0050 成分股法說會動態（共 {len(ir_list)} 則）</div>", unsafe_allow_html=True)
 
-        if not ir_list:
+if not ir_list:
 
-            st.info("本區間內無 0050 成分股召開法說會之公開新聞。")
+st.info("本區間內無 0050 成分股召開法說會之公開新聞。")
 
-        else:
+else:
 
-            for idx, it in enumerate(ir_list, 1):
+for idx, it in enumerate(ir_list, 1):
 
-                pub_txt = f"<span>🕒 {it['pub']}</span>" if it.get("pub") else ""
+pub_txt = f"<span>🕒 {it['pub']}</span>" if it.get("pub") else ""
 
-                st.markdown(
+st.markdown(
 
-                    f"""<div class="news-item">
+f"""<div class="news-item">
 
-                        <a href="{it['url']}" target="_blank" rel="noopener noreferrer">{idx}. 【{it['code']} {it['company']}】{it['title']} ↗</a>
+<a href="{it['url']}" target="_blank" rel="noopener noreferrer">{idx}. 【{it['code']} {it['company']}】{it['title']} ↗</a>
 
-                        <div class="news-meta">
+<div class="news-meta">
 
-                            <span class="badge-ir">0050 成分股法說會</span>
+<span class="badge-ir">0050 成分股法說會</span>
 
-                            <span class="badge">{it['source']}</span>
+<span class="badge">{it['source']}</span>
 
-                            {pub_txt}
+{pub_txt}
 
-                        </div>
+</div>
 
-                    </div>""",
+</div>""",
 
-                    unsafe_allow_html=True,
+unsafe_allow_html=True,
 
-                )
-
-
-
-
+)
 
 # ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
 
