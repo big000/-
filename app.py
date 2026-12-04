@@ -5473,6 +5473,6 @@ with st.container(key="body"):
         fx_page()
     elif page == "晨會":
         briefing_page()
-  elif page == "練習":
+    elif page == "練習":
         practice_page()
  
