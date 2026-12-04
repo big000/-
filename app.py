@@ -2134,9 +2134,6 @@ BASE = LW + (
     '#trendToolbar button.active{background:#fbbf24;color:#171717;border-color:#fbbf24}'
 
     '#trendToolbar button:disabled{opacity:.35;cursor:not-allowed}'
-    '#chartSizeToolbar{display:none;position:absolute;right:12px;top:42px;z-index:9;gap:4px;align-items:center;padding:3px 5px;border:1px solid #3d3d4a;border-radius:8px;background:rgba(15,15,20,.9)}'
-    '#chartSizeToolbar button{border:1px solid #626273;background:#24242d;color:#f8fafc;border-radius:5px;padding:3px 8px;font-size:11px;font-weight:800;cursor:pointer}'
-    '#chartSizeValue{min-width:42px;text-align:center;color:#fbbf24;font-size:10px;font-weight:800}'
 
     '#trendHint{font-size:10px;color:#fde68a;background:rgba(17,17,24,.9);padding:4px 6px;border-radius:5px;max-width:250px}'
 
@@ -2152,7 +2149,7 @@ BASE = LW + (
 
     '.trend-delete-text{fill:#fff;font-size:11px;font-weight:900;text-anchor:middle;dominant-baseline:central;pointer-events:none}'
 
-    '</style><div id="w"><div id="c"></div><canvas id="cv"></canvas><div id="lg"></div><div id="status"></div><div id="chartSizeToolbar"><button id="chartHeightDown" title="縮小圖表高度">−</button><span id="chartSizeValue">__H__px</span><button id="chartHeightUp" title="放大圖表高度">＋</button></div><div id="measureToolbar"><button id="measureToggle">📏 測量K棒</button><button id="measureReset">重設</button></div><div id="measureResult"></div><div id="trendToolbar"><button id="trendToggle">／ 趨勢線</button><button id="trendClear" disabled>清除線段</button><span id="trendHint">可畫線、拖曳端點或整條移動</span></div><svg id="trendLayer"></svg></div><script>'
+    '</style><div id="w"><div id="c"></div><canvas id="cv"></canvas><div id="lg"></div><div id="status"></div><div id="measureToolbar"><button id="measureToggle">📏 測量K棒</button><button id="measureReset">重設</button></div><div id="measureResult"></div><div id="trendToolbar"><button id="trendToggle">／ 趨勢線</button><button id="trendClear" disabled>清除線段</button><span id="trendHint">可畫線、拖曳端點或整條移動</span></div><svg id="trendLayer"></svg></div><script>'
 
     'const UP="#ff4d5a",DN="#22c55e",H=__H__,el=document.getElementById("c"),lg=document.getElementById("lg"),D=__DATA__;'
 
@@ -2162,9 +2159,9 @@ BASE = LW + (
 
     'const fmtAmt=v=>v>=1e12?(v/1e12).toFixed(2)+"兆":Math.round(v/1e8).toLocaleString("en")+"億";'
 
-    'let chart,chartHeight=H;el.style.height=H+"px";document.getElementById("w").style.height=H+"px";'
+    'let chart;el.style.height=H+"px";document.getElementById("w").style.height=H+"px";'
 
-    'const mk=o=>LightweightCharts.createChart(el,Object.assign({width:el.clientWidth,height:chartHeight,'
+    'const mk=o=>LightweightCharts.createChart(el,Object.assign({width:el.clientWidth,height:H,'
 
     'layout:{background:{color:"#000"},textColor:"#9a9aa6",fontSize:11},'
 
@@ -2186,11 +2183,9 @@ BASE = LW + (
 
     'const tkey=t=>typeof t==="string"?t:(t&&t.year?t.year+"-"+pad(t.month)+"-"+pad(t.day):t);'
 
-    'const sizeVal=document.getElementById("chartSizeValue");function setChartHeight(v){chartHeight=Math.max(320,Math.min(520,v));document.getElementById("w").style.height=chartHeight+"px";el.style.height=chartHeight+"px";if(sizeVal)sizeVal.textContent=chartHeight+"px";if(chart)chart.applyOptions({width:el.clientWidth,height:chartHeight});requestAnimationFrame(()=>{window.redraw&&redraw();const svg=document.getElementById("trendLayer");if(svg)svg.dispatchEvent(new Event("chartresize"));});}'
 
-    'document.getElementById("chartHeightDown").addEventListener("click",()=>setChartHeight(chartHeight-25));document.getElementById("chartHeightUp").addEventListener("click",()=>setChartHeight(chartHeight+25));'
 
-    'let _resizeTimer;addEventListener("resize",()=>{clearTimeout(_resizeTimer);_resizeTimer=setTimeout(()=>{if(chart)chart.applyOptions({width:el.clientWidth,height:chartHeight});window.redraw&&redraw();},40)});'
+    'let _resizeTimer;addEventListener("resize",()=>{clearTimeout(_resizeTimer);_resizeTimer=setTimeout(()=>{if(chart)chart.applyOptions({width:el.clientWidth,height:H});window.redraw&&redraw();const svg=document.getElementById("trendLayer");if(svg)svg.dispatchEvent(new Event("chartresize"));},40)});'
 
 )
 
@@ -2329,6 +2324,34 @@ TREND_DRAW_JS = r"""(function initTrendDrawing() {
     if (e.key === 'Escape' && active) { active = false; draft = null; drag = null; render(); }
   });
   chart.timeScale().subscribeVisibleLogicalRangeChange(render);
+
+  // Lightweight Charts 4.x has no visible-price-range-change subscription.
+  // Dragging the right price axis changes priceToCoordinate() without changing
+  // the logical time range, so refresh the SVG overlay throughout that gesture.
+  let redrawFrame = 0, chartPointerDown = false;
+  const scheduleTrendRender = () => {
+    if (redrawFrame) return;
+    redrawFrame = requestAnimationFrame(() => { redrawFrame = 0; render(); });
+  };
+  window.addEventListener('pointerdown', e => {
+    if (el.contains(e.target)) chartPointerDown = true;
+  }, true);
+  window.addEventListener('pointermove', e => {
+    if (chartPointerDown && e.buttons !== 0) scheduleTrendRender();
+  }, true);
+  window.addEventListener('pointerup', () => {
+    if (chartPointerDown) { chartPointerDown = false; scheduleTrendRender(); }
+  }, true);
+  window.addEventListener('pointercancel', () => {
+    chartPointerDown = false; scheduleTrendRender();
+  }, true);
+  // Mouse fallback for browsers that dispatch axis drags as mouse events.
+  window.addEventListener('mousemove', e => {
+    if (e.buttons !== 0 && el.matches(':hover')) scheduleTrendRender();
+  }, true);
+  window.addEventListener('mouseup', scheduleTrendRender, true);
+  el.addEventListener('wheel', scheduleTrendRender, { passive: true });
+  chart.subscribeCrosshairMove(scheduleTrendRender);
   window.addEventListener('resize', () => requestAnimationFrame(render));
   svg.addEventListener('chartresize', () => requestAnimationFrame(render));
   render();
@@ -2337,7 +2360,7 @@ TREND_DRAW_JS = r"""(function initTrendDrawing() {
 
 DAILY_JS = (
 
-    'document.getElementById("chartSizeToolbar").style.display="flex";chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
+    'chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
 
     'const cs=chart.addCandlestickSeries({upColor:UP,downColor:DN,borderUpColor:UP,borderDownColor:DN,wickUpColor:UP,wickDownColor:DN});'
 
@@ -2391,7 +2414,7 @@ DAILY_JS = (
 
 DAILY_LINE_JS = (
 
-    'document.getElementById("chartSizeToolbar").style.display="flex";chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
+    'chart=mk({timeScale:{borderColor:"#1f1f26",rightOffset:3}});const n=D.k.length;'
 
     'const ls=chart.addAreaSeries({lineColor:"#60a5fa",topColor:"rgba(96,165,250,.28)",bottomColor:"rgba(96,165,250,.02)",lineWidth:2,priceLineVisible:true,lastValueVisible:true});'
 
