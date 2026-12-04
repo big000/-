@@ -722,6 +722,50 @@ def _fetch_twse_taiex_month(ym_first_day):
 
 @st.cache_data(ttl=900, show_spinner=False)
 
+def _fetch_twse_stock_day_month(ym_first_day, stock_no):
+
+    """從證交所 STOCK_DAY 取得上市 ETF／股票日 OHLCV，校準 Yahoo 最新月份日線。"""
+
+    out = {}
+
+    try:
+
+        r = requests.get(
+
+            "https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY",
+
+            params={"date": ym_first_day, "stockNo": stock_no, "response": "json"},
+
+            headers={"User-Agent": "Mozilla/5.0"}, timeout=8, verify=False,
+
+        ).json()
+
+        if r.get("stat") == "OK":
+
+            for row in r.get("data", []):
+
+                if len(row) < 7:
+
+                    continue
+
+                ymd = _norm_ymd(row[0])
+                vol = _parse_num(row[1])
+                o, h, l, c = (_parse_num(row[i]) for i in (3, 4, 5, 6))
+
+                if ymd and all(v is not None for v in (o, h, l, c)):
+
+                    dt = date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
+                    out[dt] = (o, h, l, c, vol or 0.0)
+
+    except Exception:
+
+        pass
+
+    return out
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+
 def _fetch_twse_fmtqik_month(ym_first_day):
 
     """從證交所 FMTQIK 取得該月份每日大盤成交金額（元）"""
@@ -875,11 +919,20 @@ def load_intraday():
 
 
 def _fx_window_bounds(now=None):
-    """時間序：Day 1 09:00 → Day 1 13:30 (盤中) → 隔夜 → Day 2 09:00 → Day 2 13:30 (28.5小時)"""
+    """匯率觀察窗固定為最近一個有效開盤日 09:00 至下一個日曆日 09:00，共 24 小時。"""
     now = now or datetime.now(TZ)
-    start_day = now.date() if now.time() > dtime(13, 30) else (now.date() - timedelta(days=1))
+    today_is_session = now.weekday() < 5 and is_tw_trading_day(now.date())[0]
+    if today_is_session and now.time() >= dtime(9, 0):
+        start_day = now.date()
+    else:
+        cursor = now.date() - timedelta(days=1 if now.time() < dtime(9, 0) or not today_is_session else 0)
+        for _ in range(14):
+            if cursor.weekday() < 5 and is_tw_trading_day(cursor)[0]:
+                break
+            cursor -= timedelta(days=1)
+        start_day = cursor
     start = TZ.localize(datetime.combine(start_day, dtime(9, 0)))
-    return start, start + timedelta(hours=28, minutes=30)
+    return start, start + timedelta(hours=24)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -892,17 +945,23 @@ def load_fx_intraday():
         idx = idx.tz_localize("UTC")
     d.index = idx.tz_convert(TZ)
     start, end = _fx_window_bounds()
+    requested_start = start
     sub = d[(d.index >= start) & (d.index <= end)].copy()
+    used_fallback = False
     if len(sub) < 3:
-        for day in sorted(set(d.index.date), reverse=True):
+        # 非交易日、報價源尚未更新或當日未開市時，退回最近一個有足夠資料的有效時段。
+        candidate_days = sorted({x.date() for x in d.index if x.date() <= requested_start.date()}, reverse=True)
+        for day in candidate_days:
             candidate_start = TZ.localize(datetime.combine(day, dtime(9, 0)))
-            candidate_end = candidate_start + timedelta(hours=28, minutes=30)
+            candidate_end = candidate_start + timedelta(hours=24)
             candidate = d[(d.index >= candidate_start) & (d.index <= candidate_end)].copy()
             if len(candidate) >= 3:
                 sub, start, end = candidate, candidate_start, candidate_end
+                used_fallback = (start != requested_start)
                 break
     sub.attrs["window_start"] = start.isoformat()
     sub.attrs["window_end"] = end.isoformat()
+    sub.attrs["window_fallback"] = used_fallback
     return sub
 
 
@@ -2068,7 +2127,29 @@ BASE = LW + (
 
     '#measureResult{display:none;position:absolute;right:12px;top:78px;z-index:8;max-width:310px;background:rgba(17,17,24,.96);border:1px solid #55556a;border-radius:8px;padding:8px 10px;color:#f8fafc;font-size:11px;line-height:1.55;pointer-events:none}'
 
-    '</style><div id="w"><div id="c"></div><canvas id="cv"></canvas><div id="lg"></div><div id="status"></div><div id="measureToolbar"><button id="measureToggle">📏 測量K棒</button><button id="measureReset">重設</button></div><div id="measureResult"></div></div><script>'
+    '#trendToolbar{position:absolute;left:12px;top:42px;z-index:10;display:flex;gap:5px;align-items:center}'
+
+    '#trendToolbar button{border:1px solid #626273;background:rgba(24,24,32,.96);color:#f8fafc;border-radius:7px;padding:5px 8px;font-size:11px;font-weight:800;cursor:pointer}'
+
+    '#trendToolbar button.active{background:#fbbf24;color:#171717;border-color:#fbbf24}'
+
+    '#trendToolbar button:disabled{opacity:.35;cursor:not-allowed}'
+
+    '#trendHint{font-size:10px;color:#fde68a;background:rgba(17,17,24,.9);padding:4px 6px;border-radius:5px;max-width:250px}'
+
+    '#trendLayer{position:absolute;left:0;top:0;z-index:6;overflow:visible;pointer-events:none}'
+
+    '.trend-hit{stroke:transparent;stroke-width:14;fill:none;pointer-events:stroke;cursor:move}'
+
+    '.trend-visible{fill:none;stroke-width:2.2;pointer-events:none}'
+
+    '.trend-handle{fill:#111018;stroke:#FFC83D;stroke-width:2.2;cursor:grab;pointer-events:all}'
+
+    '.trend-delete{fill:#7f1d1d;stroke:#fecaca;stroke-width:1;cursor:pointer;pointer-events:all}'
+
+    '.trend-delete-text{fill:#fff;font-size:11px;font-weight:900;text-anchor:middle;dominant-baseline:central;pointer-events:none}'
+
+    '</style><div id="w"><div id="c"></div><canvas id="cv"></canvas><div id="lg"></div><div id="status"></div><div id="measureToolbar"><button id="measureToggle">📏 測量K棒</button><button id="measureReset">重設</button></div><div id="measureResult"></div><div id="trendToolbar"><button id="trendToggle">／ 趨勢線</button><button id="trendClear" disabled>清除線段</button><span id="trendHint">可畫線、拖曳端點或整條移動</span></div><svg id="trendLayer"></svg></div><script>'
 
     'const UP="#ff4d5a",DN="#22c55e",H=__H__,el=document.getElementById("c"),lg=document.getElementById("lg"),D=__DATA__;'
 
@@ -2098,6 +2179,144 @@ BASE = LW + (
 
 )
 
+
+
+TREND_DRAW_JS = r"""(function initTrendDrawing() {
+  const svg = document.getElementById('trendLayer');
+  const toggle = document.getElementById('trendToggle');
+  const clear = document.getElementById('trendClear');
+  const hint = document.getElementById('trendHint');
+  if (!svg || !toggle || !clear || !hint || !chart || !el) return;
+
+  const priceSeries = __TREND_SERIES__;
+  if (!priceSeries || typeof priceSeries.priceToCoordinate !== 'function') return;
+
+  let active = false, draft = null, drag = null, ignoreClick = false, seq = 1;
+  const drawings = [];
+  const fmt = n => Number(n).toFixed(2);
+  const esc = n => Number.isFinite(n) ? String(Math.round(n * 10000) / 10000) : '0';
+
+  function pointFromEvent(e) {
+    const r = el.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const logical = chart.timeScale().coordinateToLogical(x);
+    const price = priceSeries.coordinateToPrice(y);
+    if (logical == null || price == null || !Number.isFinite(logical) || !Number.isFinite(price)) return null;
+    return { logical, price: Math.round(price * 100) / 100 };
+  }
+
+  function coords(item) {
+    const x1 = chart.timeScale().logicalToCoordinate(item.l1);
+    const x2 = chart.timeScale().logicalToCoordinate(item.l2);
+    const y1 = priceSeries.priceToCoordinate(item.p1);
+    const y2 = priceSeries.priceToCoordinate(item.p2);
+    if ([x1,x2,y1,y2].some(v => v == null || !Number.isFinite(v))) return null;
+    return { x1, x2, y1, y2 };
+  }
+
+  function render() {
+    const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
+    svg.setAttribute('width', w); svg.setAttribute('height', h);
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.style.pointerEvents = 'auto';
+    let out = active ? `<rect x="0" y="0" width="${w}" height="${h}" fill="transparent" pointer-events="all"/>` : '';
+    for (const item of drawings) {
+      const c = coords(item); if (!c) continue;
+      const color = item.p2 >= item.p1 ? '#ff4d5a' : '#22c55e';
+      const mx = (c.x1 + c.x2) / 2, my = (c.y1 + c.y2) / 2;
+      out += `<line class="trend-hit" x1="${esc(c.x1)}" y1="${esc(c.y1)}" x2="${esc(c.x2)}" y2="${esc(c.y2)}" data-trend-id="${item.id}" data-trend-part="move"/>`;
+      out += `<line class="trend-visible" stroke="${color}" x1="${esc(c.x1)}" y1="${esc(c.y1)}" x2="${esc(c.x2)}" y2="${esc(c.y2)}"/>`;
+      out += `<circle class="trend-handle" cx="${esc(c.x1)}" cy="${esc(c.y1)}" r="5.5" data-trend-id="${item.id}" data-trend-part="p1"/>`;
+      out += `<circle class="trend-handle" cx="${esc(c.x2)}" cy="${esc(c.y2)}" r="5.5" data-trend-id="${item.id}" data-trend-part="p2"/>`;
+      out += `<circle class="trend-delete" cx="${esc(c.x2 + 13)}" cy="${esc(c.y2 - 13)}" r="8" data-trend-id="${item.id}" data-trend-part="delete"/><text class="trend-delete-text" x="${esc(c.x2 + 13)}" y="${esc(c.y2 - 13)}">×</text>`;
+      out += `<text x="${esc(mx)}" y="${esc(my - 8)}" fill="${color}" font-size="10" text-anchor="middle" stroke="#000" stroke-width="3" paint-order="stroke">${fmt(item.p2 - item.p1)}</text>`;
+    }
+    if (draft) {
+      const c = coords(draft);
+      if (c) {
+        out += `<line x1="${esc(c.x1)}" y1="${esc(c.y1)}" x2="${esc(c.x2)}" y2="${esc(c.y2)}" stroke="#FFC83D" stroke-width="2" stroke-dasharray="6 4" pointer-events="none"/>`;
+        out += `<circle cx="${esc(c.x1)}" cy="${esc(c.y1)}" r="6" fill="#FFC83D" stroke="#fff" stroke-width="1.5" pointer-events="none"/>`;
+        out += `<circle cx="${esc(c.x2)}" cy="${esc(c.y2)}" r="4" fill="#111018" stroke="#FFC83D" stroke-width="1.8" pointer-events="none"/>`;
+      }
+    }
+    svg.innerHTML = out;
+    clear.disabled = drawings.length === 0;
+    toggle.classList.toggle('active', active);
+    toggle.textContent = active ? '✓ 畫線中' : '／ 趨勢線';
+    if (active) hint.textContent = draft ? '起點已標記：移動滑鼠預覽，點第二下完成；Esc 取消' : '請點第一下設定起點，再移動滑鼠預覽';
+    else hint.textContent = drawings.length ? `已畫 ${drawings.length} 條｜拖曳端點調整、拖線身移動` : '可畫線、拖曳端點或整條移動';
+  }
+
+  toggle.addEventListener('click', () => {
+    active = !active; draft = null; drag = null; render();
+  });
+  clear.addEventListener('click', () => { drawings.length = 0; draft = null; render(); });
+
+  svg.addEventListener('pointerdown', e => {
+    const hit = e.target.closest('[data-trend-part]');
+    if (hit) {
+      const id = Number(hit.getAttribute('data-trend-id'));
+      const part = hit.getAttribute('data-trend-part');
+      if (part === 'delete') {
+        e.preventDefault(); e.stopPropagation();
+        const i = drawings.findIndex(x => x.id === id); if (i >= 0) drawings.splice(i, 1);
+        render(); ignoreClick = true; setTimeout(() => { ignoreClick = false; }, 0); return;
+      }
+      if (!active) {
+        const item = drawings.find(x => x.id === id), pt = pointFromEvent(e);
+        if (item && pt) {
+          e.preventDefault(); e.stopPropagation();
+          drag = { id, part, start: pt, original: { ...item } };
+          try { svg.setPointerCapture(e.pointerId); } catch (_) {}
+          return;
+        }
+      }
+    }
+  });
+
+  svg.addEventListener('pointermove', e => {
+    const pt = pointFromEvent(e);
+    if (drag && pt) {
+      const item = drawings.find(x => x.id === drag.id); if (!item) return;
+      if (drag.part === 'p1') { item.l1 = pt.logical; item.p1 = pt.price; }
+      else if (drag.part === 'p2') { item.l2 = pt.logical; item.p2 = pt.price; }
+      else if (drag.part === 'move') {
+        const dl = pt.logical - drag.start.logical, dp = pt.price - drag.start.price, o = drag.original;
+        item.l1 = o.l1 + dl; item.l2 = o.l2 + dl;
+        item.p1 = o.p1 + dp; item.p2 = o.p2 + dp;
+      }
+      render();
+    } else if (active && draft && pt) {
+      draft.l2 = pt.logical; draft.p2 = pt.price; render();
+    }
+  });
+
+  svg.addEventListener('pointerup', () => { if (drag) { drag = null; ignoreClick = true; setTimeout(() => { ignoreClick = false; }, 0); render(); } });
+  svg.addEventListener('pointercancel', () => { drag = null; render(); });
+  svg.addEventListener('click', e => {
+    if (ignoreClick) { ignoreClick = false; return; }
+    if (!active) return;
+    if (e.target.closest('[data-trend-part="delete"]')) return;
+    const pt = pointFromEvent(e); if (!pt) return;
+    if (!draft) {
+      draft = { l1: pt.logical, p1: pt.price, l2: pt.logical, p2: pt.price };
+    } else {
+      if (Math.abs(draft.l2 - draft.l1) < 0.05 && Math.abs(draft.p2 - draft.p1) < 0.005) {
+        draft.l2 = pt.logical; draft.p2 = pt.price;
+      } else {
+        drawings.push({ id: seq++, ...draft }); draft = null; active = false;
+      }
+    }
+    render();
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && active) { active = false; draft = null; drag = null; render(); }
+  });
+  chart.timeScale().subscribeVisibleLogicalRangeChange(render);
+  window.addEventListener('resize', () => requestAnimationFrame(render));
+  render();
+})();"""
 
 
 DAILY_JS = (
@@ -2216,32 +2435,87 @@ FX_INTRA_JS = (
     'timeScale:{visible:true,borderColor:"#1f1f26",timeVisible:true,secondsVisible:false,fixLeftEdge:true,fixRightEdge:true,rightOffset:0,'
     'tickMarkFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000),h=d.getUTCHours(),m=d.getUTCMinutes();return(h===9&&m===0)?(pad(d.getUTCMonth()+1)+"/"+pad(d.getUTCDate())+" 09:00"):(pad(h)+":"+pad(m))}return String(t)}},'
     'rightPriceScale:{borderColor:"#1f1f26",scaleMargins:{top:.08,bottom:.08}}});'
-    'const fxUp=DN,fxDn=UP,fmt={type:"price",precision:2,minMove:.01};'
-    'const d1Close=D.startTs+4.5*3600,d2Open=D.startTs+24*3600;'
-    'const dayOpt=lv=>({baseValue:{type:"price",price:D.base},topLineColor:fxDn,topFillColor1:"rgba(255,77,90,.03)",topFillColor2:"rgba(255,77,90,.34)",bottomLineColor:fxUp,bottomFillColor1:"rgba(34,197,94,.34)",bottomFillColor2:"rgba(34,197,94,.03)",lineWidth:2,priceLineVisible:false,lastValueVisible:lv,priceFormat:fmt});'
+    'const fxUp=DN,fxDn=UP,fmt={type:"price",precision:4,minMove:.0001};'
+    'const d1Close=D.closeTs,d2Open=D.endTs;'
+    'const dayOpt=lv=>({baseValue:{type:"price",price:D.base},topLineColor:fxUp,topFillColor1:"rgba(34,197,94,.03)",topFillColor2:"rgba(34,197,94,.34)",bottomLineColor:fxDn,bottomFillColor1:"rgba(255,77,90,.34)",bottomFillColor2:"rgba(255,77,90,.03)",lineWidth:2,priceLineVisible:false,lastValueVisible:lv,priceFormat:fmt});'
     'const nightOpt=lv=>({baseValue:{type:"price",price:D.base},topLineColor:"#8b7cff",topFillColor1:"rgba(139,124,255,.28)",topFillColor2:"rgba(139,124,255,.02)",bottomLineColor:"#8b7cff",bottomFillColor1:"rgba(139,124,255,.02)",bottomFillColor2:"rgba(139,124,255,.28)",lineWidth:2,priceLineVisible:false,lastValueVisible:lv,priceFormat:fmt});'
     'const ptMap=new Map();D.pts.forEach(p=>{if(p[0]>=D.startTs&&p[0]<=D.endTs)ptMap.set(p[0],p);});'
     'const sortedPts=Array.from(ptMap.values()).sort((a,b)=>a[0]-b[0]);'
-    'const d1Arr=[],nArr=[],d2Arr=[];'
-    'sortedPts.forEach(p=>{const v={time:p[0],value:p[2]};if(p[0]<=d1Close)d1Arr.push(v);if(p[0]>=d1Close&&p[0]<=d2Open)nArr.push(v);if(p[0]>=d2Open)d2Arr.push(v);});'
+    'const day1Map=new Map(),nightMap=new Map(),day2Map=new Map();'
+    'sortedPts.forEach(p=>{const v={time:p[0],value:p[2]};if(p[0]<=d1Close)day1Map.set(p[0],v);else if(p[0]<d2Open)nightMap.set(p[0],v);else if(p[0]===d2Open)day2Map.set(p[0],v);});'
+    'if(!day1Map.has(D.startTs)){const first=Array.from(day1Map.values())[0];day1Map.set(D.startTs,{time:D.startTs,value:first?first.value:D.base});}'
+    'if(D.closeReached&&D.closePx!=null)day1Map.set(d1Close,{time:d1Close,value:D.closePx});'
+    'const d1Arr=Array.from(day1Map.values()).sort((a,b)=>a.time-b.time);'
+    'if(D.closeReached&&D.closePx!=null)nightMap.set(d1Close,{time:d1Close,value:D.closePx});'
+    'const nightVals=Array.from(nightMap.values()).sort((a,b)=>a.time-b.time);'
+    'const nightCarry=nightVals.length?nightVals[nightVals.length-1].value:(D.closePx!=null?D.closePx:D.base);'
+    'if(D.closeReached)nightMap.set(d2Open,{time:d2Open,value:nightCarry});'
+    'const nArr=Array.from(nightMap.values()).sort((a,b)=>a.time-b.time);'
+    'const openingPoint=D.closeReached?sortedPts.find(p=>p[0]>=d2Open):null;'
+    'if(openingPoint){day2Map.set(d2Open-60,{time:d2Open-60,value:nightCarry});day2Map.set(openingPoint[0],{time:openingPoint[0],value:openingPoint[2]});}'
+    'if(!day2Map.has(d2Open))day2Map.set(d2Open,{time:d2Open});'
+    'const d2Arr=Array.from(day2Map.values()).sort((a,b)=>a.time-b.time);'
     'const lastTs=sortedPts.length?sortedPts[sortedPts.length-1][0]:D.startTs;'
     'const day1=chart.addBaselineSeries(dayOpt(lastTs<=d1Close));'
-    'const night=chart.addBaselineSeries(nightOpt(lastTs>d1Close&&lastTs<=d2Open));'
-    'const day2=chart.addBaselineSeries(dayOpt(lastTs>d2Open));'
-    'day1.setData(d1Arr);night.setData(nArr);day2.setData(d2Arr);'
-    'day1.createPriceLine({price:D.base,color:"rgba(255,255,255,.55)",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"09:00基準 "+D.base.toFixed(2)});'
-    'if(D.closePx!=null)day1.createPriceLine({price:D.closePx,color:"#facc15",lineWidth:2,lineStyle:2,axisLabelVisible:true,title:"Day 1 13:30收盤 "+D.closePx.toFixed(2)});'
-    'chart.timeScale().fitContent();window.redraw=()=>chart.timeScale().fitContent();setTimeout(()=>chart.timeScale().fitContent(),80);'
+    'const night=chart.addBaselineSeries(nightOpt(lastTs>d1Close));'
+    'const day2=chart.addBaselineSeries(dayOpt(false));'
+    'day1.setData(d1Arr);if(nArr.length)night.setData(nArr);if(d2Arr.length)day2.setData(d2Arr);'
+    'day1.createPriceLine({price:D.base,color:"rgba(255,255,255,.55)",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"09:00開盤基準 "+D.base.toFixed(4)});'
+    'if(D.closePx!=null)day1.createPriceLine({price:D.closePx,color:"#facc15",lineWidth:2,lineStyle:2,axisLabelVisible:true,title:D.closeLabel+" "+D.closePx.toFixed(4)});'
+    'chart.timeScale().fitContent();chart.timeScale().setVisibleRange({from:D.startTs,to:D.endTs});window.redraw=()=>chart.timeScale().setVisibleRange({from:D.startTs,to:D.endTs});setTimeout(()=>chart.timeScale().setVisibleRange({from:D.startTs,to:D.endTs}),80);'
     'const statusEl=document.getElementById("status");if(statusEl){statusEl.textContent=D.status||"觀察窗 09:00–隔日13:30";statusEl.className="status-"+(D.statusClass||"off");}'
-    'function show(t){const p=ptMap.get(t)||sortedPts[sortedPts.length-1];if(!p){lg.textContent="尚無資料";return;}const dt=new Date(p[0]*1000),isDay=(p[0]<=d1Close||p[0]>=d2Open),session=isDay?"台股盤中 09:00–13:30":"盤後／隔夜 13:30–隔日09:00",delta=p[2]-D.base,clr=isDay?(delta>=0?fxDn:fxUp):"#a99cff",sg=delta>=0?"+":"",pc=D.base?delta/D.base*100:0;'
-    'lg.innerHTML=`<b style="color:${clr}">${pad(dt.getUTCMonth()+1)}/${pad(dt.getUTCDate())} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}｜${session}</b><br>匯率 <b>${f2(p[2])}</b> <span style="color:${clr}">${sg}${f2(delta)} (${sg}${pc.toFixed(2)}%)</span>｜09:00基準 ${f2(D.base)}<br><span style="color:#6ee7a1">綠</span>=美元升值／台幣貶值（台股偏空）；<span style="color:#ff7b86">紅</span>=美元走弱／台幣升值（台股偏多）；<span style="color:#a99cff">紫</span>=盤後／隔夜`}'
+    'function show(t){const p=ptMap.get(t)||sortedPts[sortedPts.length-1];if(!p){lg.textContent="尚無資料";return;}const dt=new Date(p[0]*1000),isDay=(p[0]<=d1Close),session=isDay?"開盤至13:30":"13:30至隔日09:00／隔夜",delta=p[2]-D.base,clr=isDay?(delta>=0?fxUp:fxDn):"#a99cff",sg=delta>=0?"+":"",pc=D.base?delta/D.base*100:0;'
+    'lg.innerHTML=`<b style="color:${clr}">${pad(dt.getUTCMonth()+1)}/${pad(dt.getUTCDate())} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}｜${session}</b><br>匯率 <b>${Number(p[2]).toFixed(4)}</b> <span style="color:${clr}">${sg}${Number(delta).toFixed(4)} (${sg}${pc.toFixed(2)}%)</span>｜09:00基準 ${Number(D.base).toFixed(4)}<br><span style="color:#6ee7a1">綠</span>=美元升值／台幣貶值（台股偏空）；<span style="color:#ff7b86">紅</span>=美元走弱／台幣升值（台股偏多）；<span style="color:#a99cff">紫</span>=盤後／隔夜`}'
     'chart.subscribeCrosshairMove(q=>show(tkey(q.time)));show();</script>'
 )
 
 
+
+def _normalize_daily_frame(df):
+    """將日線索引統一成台北時區的日期，並排序／去重，避免時區偏移造成 K 棒日期錯位。"""
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df.copy()
+    d = df.copy()
+    idx = pd.DatetimeIndex(d.index)
+    if idx.tz is not None:
+        idx = idx.tz_convert(TZ).tz_localize(None)
+    d.index = idx.normalize()
+    return d[~d.index.duplicated(keep="last")].sort_index()
+
+
+def _merge_latest_intraday_into_daily(daily, intraday, min_bars=1, update_volume=True):
+    """用最近可用的分時 OHLCV 補齊或更新日線最後交易日，避免日線停在前一交易日。"""
+    d = _normalize_daily_frame(daily)
+    if intraday is None or intraday.empty:
+        return d
+    x = intraday.copy()
+    idx = pd.DatetimeIndex(x.index)
+    if idx.tz is not None:
+        idx = idx.tz_convert(TZ).tz_localize(None)
+    x.index = idx
+    x = x[~x.index.duplicated(keep="last")].sort_index()
+    if d.empty:
+        cutoff = x.index.max().normalize() - pd.Timedelta(days=5)
+    else:
+        cutoff = d.index.max()
+    for day, g in x.groupby(x.index.normalize(), sort=True):
+        if day < cutoff or len(g) < int(min_bars):
+            continue
+        o = float(g["Open"].dropna().iloc[0]) if g["Open"].notna().any() else float(g["Close"].iloc[0])
+        h = float(g["High"].max()) if "High" in g and g["High"].notna().any() else max(o, float(g["Close"].max()))
+        l = float(g["Low"].min()) if "Low" in g and g["Low"].notna().any() else min(o, float(g["Close"].min()))
+        c = float(g["Close"].dropna().iloc[-1])
+        v = float(g["Volume"].fillna(0).sum()) if update_volume and "Volume" in g else 0.0
+        if "Volume" not in d:
+            d["Volume"] = 0.0
+        d.loc[day, ["Open", "High", "Low", "Close"]] = [o, h, l, c]
+        if update_volume:
+            d.loc[day, "Volume"] = v
+    return d.sort_index()
+
 def daily_html(df, h=390, n=600, is_amount=False, markers=None):
 
-    d = df.copy()
+    d = _normalize_daily_frame(df)
 
     if "Volume" not in d:
 
@@ -2265,13 +2539,14 @@ def daily_html(df, h=390, n=600, is_amount=False, markers=None):
 
     data = dict(k=k, v=[float(x) if pd.notna(x) else 0.0 for x in d.Volume], m=m, isAmt=is_amount, mk=mk_list)
 
-    return (BASE + DAILY_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
+    html = (BASE + DAILY_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
+    return html.rsplit('</script>', 1)[0] + TREND_DRAW_JS.replace('__TREND_SERIES__', 'cs') + '</script>'
 
 
 
 def daily_line_html(df, h=390, n=600):
 
-    d = df.copy().tail(n)
+    d = _normalize_daily_frame(df).tail(n)
 
     k = [dict(time=i.strftime("%Y-%m-%d"), open=round(float(r.Open), 3), high=round(float(r.High), 3),
 
@@ -2279,7 +2554,8 @@ def daily_line_html(df, h=390, n=600):
 
     data = dict(k=k)
 
-    return (BASE + DAILY_LINE_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
+    html = (BASE + DAILY_LINE_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data))
+    return html.rsplit('</script>', 1)[0] + TREND_DRAW_JS.replace('__TREND_SERIES__', 'ls') + '</script>'
 
 
 
@@ -2346,15 +2622,41 @@ def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, du
         status=status["text"], statusClass=status["class"],
     )
     js = INTRA_JS.replace("__FLOOR__", str(floor)).replace("__DEC__", str(dec)).replace("__MM__", str(mm))
-    return (BASE + js).replace("__H__", str(h)).replace("__DATA__", json.dumps(data, ensure_ascii=False))
+    html = (BASE + js).replace("__H__", str(h)).replace("__DATA__", json.dumps(data, ensure_ascii=False))
+    return html.rsplit('</script>', 1)[0] + TREND_DRAW_JS.replace('__TREND_SERIES__', 's') + '</script>'
 
 
-def fx_intraday_html(d, h=390):
+def fx_intraday_html(d, h=390, daily=None):
+    """繪製固定 24 小時 USD/TWD 觀察窗；以實際匯率值作座標，缺行情時明確沿用前收。"""
     off = 8 * 3600
-    d_clean = d.dropna(subset=["Close"]).sort_index()
-    d_clean = d_clean[~d_clean.index.duplicated(keep="last")]
+    d_clean = (d.dropna(subset=["Close"]).sort_index()
+               if isinstance(d, pd.DataFrame) and "Close" in d.columns else pd.DataFrame())
+    d_clean = d_clean[~d_clean.index.duplicated(keep="last")] if not d_clean.empty else d_clean
     if d_clean.empty:
-        return ""
+        if daily is None or daily.empty:
+            return ""
+        daily_local = _normalize_daily_frame(daily)
+        if daily_local.empty or pd.isna(daily_local["Close"].iloc[-1]):
+            return ""
+        last_day = daily_local.index[-1].date()
+        start_fallback = TZ.localize(datetime.combine(last_day, dtime(9, 0)))
+        end_fallback = start_fallback + timedelta(hours=24)
+        close_fallback = float(daily_local["Close"].iloc[-1])
+        first_ts = int(start_fallback.timestamp()) + off
+        close_ts = first_ts + 4 * 3600 + 30 * 60
+        last_ts = int(end_fallback.timestamp()) + off
+        fallback_pts = [[first_ts, close_fallback, close_fallback],
+                        [close_ts, close_fallback, close_fallback],
+                        [last_ts, close_fallback, close_fallback]]
+        fallback_status = (f"無可用分時報價｜顯示最近日線收盤 {close_fallback:.4f} 的參考水平線，"
+                           f"非盤中走勢｜沿用 {last_day:%Y/%m/%d} 最近可用時段")
+        fallback_data = dict(pts=fallback_pts, base=close_fallback, closePx=close_fallback,
+                             closeLabel="最近日線收盤（分時缺資料）", closeReached=True,
+                             startTs=first_ts, closeTs=close_ts, endTs=last_ts,
+                             status=fallback_status, statusClass="off", stale=True, fallback=True)
+        return (BASE + FX_INTRA_JS).replace("__H__", str(h)).replace(
+            "__DATA__", json.dumps(fallback_data, ensure_ascii=False))
+
     start_raw = d.attrs.get("window_start")
     if start_raw:
         start = pd.Timestamp(start_raw).to_pydatetime()
@@ -2364,32 +2666,68 @@ def fx_intraday_html(d, h=390):
             start = start.astimezone(TZ)
     else:
         start, _ = _fx_window_bounds()
-    end = start + timedelta(hours=28, minutes=30)
-    base = float(d_clean["Close"].iloc[0])
-    pts, seen = [], set()
+    end = start + timedelta(hours=24)
     close_cutoff = start + timedelta(hours=4, minutes=30)
-    day1_rows = d_clean[d_clean.index <= close_cutoff]
-    close_px = float(day1_rows["Close"].iloc[-1]) if not day1_rows.empty else None
-    for t, value in d_clean["Close"].items():
+
+    window = d_clean[(d_clean.index >= start) & (d_clean.index <= end)]
+    pts, seen = [], set()
+    for t, value in window["Close"].items():
         ts = int(pd.Timestamp(t).timestamp()) + off
         if ts in seen:
             continue
         seen.add(ts)
         px = float(value)
         pts.append([ts, round(px, 5), round(px, 4)])
+    pts.sort(key=lambda x: x[0])
+
+    # 開盤基準：觀察窗內第一筆報價；若當時未開市，退回前一交易日最後收盤。
+    previous_close = None
+    if daily is not None and not daily.empty:
+        daily_local = _normalize_daily_frame(daily)
+        prev = daily_local[daily_local.index < pd.Timestamp(start.date())]
+        if not prev.empty:
+            previous_close = float(prev["Close"].iloc[-1])
+    base = float(pts[0][2]) if pts else previous_close
+    if base is None or not np.isfinite(base) or base <= 0:
+        base = float(d_clean["Close"].iloc[0])
+
+    day1_rows = window[window.index <= close_cutoff]
+    cutoff_reached = datetime.now(TZ) >= close_cutoff
+    if cutoff_reached and not day1_rows.empty:
+        close_px = float(day1_rows["Close"].iloc[-1])
+        close_label = "Day 1 13:30最後報價"
+    else:
+        close_px = previous_close
+        close_label = "前一交易日收盤（Day 1 13:30 尚未到／未取得）"
+
     first_ts = int(start.timestamp()) + off
+    close_ts = int(close_cutoff.timestamp()) + off
     last_ts = int(end.timestamp()) + off
     now = datetime.now(TZ)
-    latest = _latest_local_timestamp(d_clean)
+    latest = _latest_local_timestamp(window) if not window.empty else None
     latest_text = latest.strftime("%m/%d %H:%M") if latest else "無資料"
-    is_live = latest is not None and (now - latest).total_seconds() <= 20 * 60 and now < end
-    status_cls = "live" if is_live else "off"
-    phase_txt = "報價更新中" if is_live else "觀察窗紀錄"
+    stale = latest is None or (now - latest).total_seconds() > 45 * 60
+    fallback = bool(d.attrs.get("window_fallback", False))
+    if fallback or stale:
+        phase_txt = "休市／尚無新報價，沿用最近可用時段"
+        status_cls = "off"
+    else:
+        phase_txt = "報價更新中"
+        status_cls = "live"
     status = (
-        f"{phase_txt}｜{start:%m/%d} 09:00 → {end:%m/%d} 13:30｜"
-        f"最新 {latest_text}｜紅綠=盤中，紫=盤後／隔夜"
+        f"{phase_txt}｜固定視窗 {start:%m/%d} 09:00 → {end:%m/%d} 09:00（24小時）｜"
+        f"Day 1 13:30參考收盤 {close_px:.4f}" if close_px is not None else
+        f"{phase_txt}｜固定視窗 {start:%m/%d} 09:00 → {end:%m/%d} 09:00（24小時）｜尚無可用收盤參考價"
     )
-    data = dict(pts=pts, base=base, closePx=close_px, startTs=first_ts, endTs=last_ts, status=status, statusClass=status_cls)
+    status += f"｜最後報價 {latest_text}"
+    if fallback:
+        status += "｜未開市／缺資料，已退回上一個有報價時段"
+
+    data = dict(
+        pts=pts, base=float(base), closePx=close_px, closeLabel=close_label,
+        closeReached=bool(cutoff_reached), startTs=first_ts, closeTs=close_ts, endTs=last_ts,
+        status=status, statusClass=status_cls, stale=stale,
+    )
     return (BASE + FX_INTRA_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data, ensure_ascii=False))
 
 
@@ -2930,7 +3268,9 @@ def market_page():
 
         else:
 
-            components.html(daily_html(daily, h=390, n=600, is_amount=True), height=400)
+            latest_intraday = load_intraday()
+            daily_display = _merge_latest_intraday_into_daily(daily, latest_intraday, min_bars=1, update_volume=False)
+            components.html(daily_html(daily_display, h=390, n=600, is_amount=True), height=400)
 
 
 
@@ -2996,6 +3336,24 @@ def strategy_data():
 
 
 
+    # 上市 00631L 的最新兩個月份以證交所官方日成交資料校準；若官方端暫時無回應則沿用 Yahoo。
+    stock_no = str(SYM).split('.')[0]
+    now_local = datetime.now(TZ)
+    month_cursor = now_local.replace(day=1).date()
+    month_keys = [month_cursor.strftime('%Y%m%d'), (month_cursor - timedelta(days=1)).replace(day=1).strftime('%Y%m%d')]
+    official_stock = {}
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        futs = [ex.submit(_fetch_twse_stock_day_month, m, stock_no) for m in month_keys]
+        for fut in futs:
+            official_stock.update(fut.result())
+    if official_stock and df.empty:
+        df = pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"])
+    for dt, (o, h, l, c, v) in official_stock.items():
+        ts = pd.Timestamp(dt)
+        df.loc[ts, ["Open", "High", "Low", "Close", "Volume"]] = [o, h, l, c, v]
+    if not df.empty:
+        df = df.sort_index()
+
     if not idx_df.empty and not df.empty and idx_df.index[-1] > df.index[-1]:
 
         df_recent = _clean(yf.download(SYM, period="10d", interval="1d", auto_adjust=False, progress=False))
@@ -3016,23 +3374,40 @@ def strategy_data():
 
             df = df[~df.index.duplicated(keep="last")]
 
+    # Yahoo 最近日線若覆蓋到相同日期，重新套用證交所官方資料，避免官方校準被覆蓋。
+    for dt, (o, h, l, c, v) in official_stock.items():
+        ts = pd.Timestamp(dt)
+        df.loc[ts, ["Open", "High", "Low", "Close", "Volume"]] = [o, h, l, c, v]
 
+    if not df.empty:
+        df = df.sort_index()
 
     if not df5.empty and not df.empty:
 
-        last_idx = df.index[-1]
+        df5_local = df5.copy()
+        i5 = pd.DatetimeIndex(df5_local.index)
+        if i5.tz is not None:
+            i5 = i5.tz_convert(TZ).tz_localize(None)
+        df5_local.index = i5
+        df5_local = df5_local.sort_index()
+        last_daily_day = pd.Timestamp(df.index[-1]).normalize()
+        official_days = {pd.Timestamp(x) for x in official_stock.keys()}
+        session_closed = datetime.now(TZ).time() >= dtime(13, 30)
 
-        g = df5[df5.index.date == last_idx.date()]
-
-        if len(g) >= 40:
-
-            df.loc[last_idx, "High"] = max(df.loc[last_idx, "Open"], df.loc[last_idx, "Close"], g["High"].max())
-
-            df.loc[last_idx, "Low"] = min(df.loc[last_idx, "Open"], df.loc[last_idx, "Close"], g["Low"].min())
-
-            df.loc[last_idx, "Close"] = g["Close"].iloc[-1]
-
-            df.loc[last_idx, "Volume"] = max(df.loc[last_idx, "Volume"], g["Volume"].sum())
+        # 只更新最後一個日線交易日及其後的新交易日；不拿歷史 5 分 K 重寫整段日線。
+        # 若當日已有證交所官方收盤資料且市場已收盤，保留官方日 K，避免不完整 5 分 K 覆蓋。
+        for day, g in df5_local.groupby(df5_local.index.normalize(), sort=True):
+            if day < last_daily_day or g['Close'].dropna().empty:
+                continue
+            if session_closed and day in official_days:
+                continue
+            o = float(g["Open"].dropna().iloc[0]) if g["Open"].notna().any() else float(g["Close"].iloc[0])
+            h = float(g["High"].max()) if g["High"].notna().any() else max(o, float(g["Close"].max()))
+            l = float(g["Low"].min()) if g["Low"].notna().any() else min(o, float(g["Close"].min()))
+            c = float(g["Close"].dropna().iloc[-1])
+            v = float(g["Volume"].fillna(0).sum()) if "Volume" in g else 0.0
+            df.loc[day, ["Open", "High", "Low", "Close", "Volume"]] = [o, h, l, c, v]
+        df = df.sort_index()
 
 
 
@@ -3514,6 +3889,12 @@ def strategy_page():
 
 
 
+        if not df.empty and not idx_df.empty and df.index[-1] < idx_df.index[-1]:
+            st.warning(
+                f"00631L 日線目前更新至 {df.index[-1]:%Y/%m/%d}，但大盤資料已到 {idx_df.index[-1]:%Y/%m/%d}。"
+                "最新日 K 尚未同步，不會用推測資料補造價格；請稍後重新整理，或檢查證交所／Yahoo 報價來源。"
+            )
+
         if len(df) < 245:
 
             st.error("歷史資料不足 245 根，無法計算年線。")
@@ -3744,13 +4125,13 @@ def fx_page():
 
             d = load_fx_intraday()
 
-            if d.empty or daily.empty:
+            if daily.empty and d.empty:
 
-                st.warning("目前抓不到匯率分時資料，請切換至日線圖或稍後再試。")
+                st.warning("目前抓不到匯率分時與日線資料，請稍後再試。")
 
             else:
 
-                components.html(fx_intraday_html(d, h=390), height=400)
+                components.html(fx_intraday_html(d, h=390, daily=daily), height=400)
 
         elif daily.empty:
 
@@ -5360,7 +5741,7 @@ def _render_snapshot_cards(us_info):
         f'<div class="snap-card"><div class="snap-lbl">台積電 ADR</div><div class="snap-val">{us_info["tsm_close"]:,.2f}</div>{_chg_html(us_info["tsm_pct"])}</div>'
         f'<div class="snap-card"><div class="snap-lbl">VIX</div><div class="snap-val">{us_info["vix_close"]:,.2f}</div>{_chg_html(us_info["vix_pct"])}</div>'
         f'<div class="snap-card"><div class="snap-lbl">美債 10Y 殖利率</div><div class="snap-val">{us_info["tnx_close"]:.2f}%</div>{_chg_html(us_info["tnx_pct"])}</div>'
-        f'<div class="snap-card"><div class="snap-lbl">匯率 (USD/TWD)</div><div class="snap-val">{us_info["fx_close"]:.2f}</div><div class="snap-chg" style="color:{DN if us_info["fx_pct"] >= 0 else UP}">{("▲" if us_info["fx_pct"] > 0 else ("▼" if us_info["fx_pct"] < 0 else "—"))} {us_info["fx_chg"]:+.2f}（{us_info["fx_pct"]:+.2f}%）</div></div>'
+        f'<div class="snap-card"><div class="snap-lbl">匯率 (USD/TWD)</div><div class="snap-val">{us_info["fx_close"]:.2f}</div><div class="snap-chg" style="color:{DN if float(us_info.get("fx_pct", 0) or 0) >= 0 else UP}">{("▲" if us_info["fx_pct"] > 0 else ("▼" if us_info["fx_pct"] < 0 else "—"))} {us_info["fx_chg"]:+.2f}（{us_info["fx_pct"]:+.2f}%）</div></div>'
         '</div>'
     )
     st.markdown(cards_html, unsafe_allow_html=True)
@@ -5709,7 +6090,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 
   }
 
-- { box-sizing: border-box; }
+* { box-sizing: border-box; }
 
   body {
 
@@ -5908,6 +6289,12 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   }
 
   .dw-del:hover { background: var(--up); border-color: #fff; }
+
+  .dw-line-hit { position:absolute; height:14px; margin-top:-7px; background:transparent; border-top:2px solid transparent; pointer-events:auto; cursor:move; z-index:5; transform-origin:0 7px; }
+  .dw-line-hit::after { content:""; position:absolute; left:0; right:0; top:-2px; height:3px; background:var(--line-color,#FFC83D); box-shadow:0 0 4px rgba(255,255,255,.25); }
+  .dw-line-hit.draft::after { background:repeating-linear-gradient(90deg,#FFC83D 0 7px,transparent 7px 12px); }
+  .dw-line-handle { position:absolute; width:13px; height:13px; margin:-6.5px 0 0 -6.5px; border-radius:50%; background:#14101d; border:2px solid var(--gold); pointer-events:auto; cursor:crosshair; z-index:7; box-shadow:0 0 4px rgba(0,0,0,.8); }
+  .dw-line-handle.draft { width:14px;height:14px;background:var(--gold); }
 
   .dw-pill {
 
@@ -7251,7 +7638,7 @@ function updateDrawToolbarUI() {
         hEl.textContent = D.draft ? '📏 點擊第二點完成「價格範圍」測量（Esc 取消）' : '📏 請在圖表上點擊起點開始測量價格範圍（Esc 取消）';
 
       } else if (act.mode === 'line') {
-        hEl.textContent = D.draft ? '／ 點擊第二點完成趨勢線（Esc 取消）' : '／ 點擊第一點設定趨勢線起點（Esc 取消）';
+        hEl.textContent = D.draft ? '／ 起點已標記：移動滑鼠預覽，點第二下完成（Esc 取消）' : '／ 點擊第一點設定趨勢線起點（Esc 取消）';
       } else {
 
         hEl.textContent = act.mode === 'long_rr'
@@ -7284,7 +7671,7 @@ function setDrawTool(nextTool) {
 
 function toggleDrawTool(chartKey, mode) {
 
-  if (!G.active) return;
+  if (!G.active && mode !== 'line') return;
 
   if (D.tool && D.tool.chartKey === chartKey && D.tool.mode === mode) setDrawTool(null);
 
@@ -7297,13 +7684,15 @@ function clearDrawings(chartKey) {
   D.items[chartKey] = [];
 
   if (D.draft && D.draft.chartKey === chartKey) D.draft = null;
+  if (D.tool && D.tool.chartKey === chartKey) D.tool = null;
+  if (D.drag && D.drag.chartKey === chartKey) D.drag = null;
 
   updateDrawToolbarUI(); redrawDrawings(chartKey);
 
 }
 
 function clearAllDrawings() {
-  D.items.idx = []; D.items.stk = []; D.draft = null; D.hover = null;
+  D.items.idx = []; D.items.stk = []; D.draft = null; D.hover = null; D.tool = null; D.drag = null;
   updateDrawToolbarUI(); redrawDrawings('idx'); redrawDrawings('stk');
 }
 
@@ -7543,8 +7932,13 @@ function renderTrendLineHtml(chartKey, item, chart, cs, plotW, plotH, isDraft) {
   if (x1 === null || x2 === null || y1 === null || y2 === null) return '';
   const dx=x2-x1, dy=y2-y1, len=Math.sqrt(dx*dx+dy*dy), angle=Math.atan2(dy,dx)*180/Math.PI;
   const color = item.p2 >= item.p1 ? UP : DN;
-  const del = isDraft ? '' : `<button class="dw-del" style="left:${x2}px;top:${y2}px" onclick="deleteDrawingItem('${chartKey}',${item.id})" title="刪除趨勢線">✕</button>`;
-  return `<div style="position:absolute;left:${x1}px;top:${y1}px;width:${Math.max(1,len)}px;border-top:2px solid ${color};transform:rotate(${angle}deg);transform-origin:0 0;pointer-events:none;z-index:5"></div>${del}`;
+  const id = isDraft ? 'draft' : item.id;
+  const line = `<div class="dw-line-hit ${isDraft?'draft':''}" style="left:${x1}px;top:${y1}px;width:${Math.max(8,len)}px;transform:rotate(${angle}deg);--line-color:${isDraft?'#FFC83D':color};${isDraft?'pointer-events:none;':''}" ${isDraft?'':'data-ck="'+chartKey+'" data-id="'+id+'" data-part="move"'} title="拖曳整條趨勢線移動"></div>`;
+  const p1Handle = `<div class="dw-line-handle ${isDraft?'draft':''}" style="left:${x1}px;top:${y1}px" ${isDraft?'':'data-ck="'+chartKey+'" data-id="'+id+'" data-part="p1"'} title="拖曳調整起點"></div>`;
+  const p2Handle = isDraft ? `<div class="dw-line-handle" style="left:${x2}px;top:${y2}px;opacity:.6;pointer-events:none"></div>` : `<div class="dw-line-handle" style="left:${x2}px;top:${y2}px" data-ck="${chartKey}" data-id="${id}" data-part="p2" title="拖曳調整終點"></div>`;
+  const del = isDraft ? '' : `<button class="dw-del" style="left:${x2+8}px;top:${y2-8}px" onclick="deleteDrawingItem('${chartKey}',${item.id})" title="刪除趨勢線">✕</button>`;
+  const label = isDraft ? '<span style="position:absolute;left:'+(x1+8)+'px;top:'+(y1-22)+'px;color:#FFC83D;font-size:10px;font-weight:800;text-shadow:0 1px 3px #000;pointer-events:none">起點</span>' : '';
+  return `${line}${p1Handle}${p2Handle}${del}${label}`;
 }
 
 function redrawDrawings(chartKey) {
@@ -7570,6 +7964,8 @@ function redrawDrawings(chartKey) {
     if (item.type === 'pr') html += renderPRHtml(chartKey, item, chart, cs, w, h, false);
 
     else if (item.type === 'rr') html += renderRRHtml(chartKey, item, chart, cs, w, h, false);
+
+    else if (item.type === 'line') html += renderTrendLineHtml(chartKey, item, chart, cs, w, h, false);
 
   }
 
@@ -7684,9 +8080,13 @@ function initDrawingInteractions() {
 
       const pt = getCoords(e); if (!pt) return;
 
-      if (D.tool.mode === 'pr' && D.draft) { D.draft.l2 = pt.logical; D.draft.p2 = pt.price; redrawDrawings(key); }
-
-      else if (D.tool.mode !== 'pr') { D.hover = { chartKey: key, logical: pt.logical, price: pt.price }; redrawDrawings(key); }
+      if ((D.tool.mode === 'pr' || D.tool.mode === 'line') && D.draft) {
+        D.draft.l2 = pt.logical; D.draft.p2 = pt.price;
+        redrawDrawings(key);
+      } else if (D.tool.mode !== 'pr' && D.tool.mode !== 'line') {
+        D.hover = { chartKey: key, logical: pt.logical, price: pt.price };
+        redrawDrawings(key);
+      }
 
     });
 
@@ -7703,7 +8103,16 @@ function initDrawingInteractions() {
         const drawType = D.tool.mode;
         if (!D.draft) { D.draft = { chartKey: key, type: drawType, l1: pt.logical, p1: pt.price, l2: pt.logical, p2: pt.price }; updateDrawToolbarUI(); redrawDrawings(key); }
 
-        else { D.draft.l2 = pt.logical; D.draft.p2 = pt.price; D.items[key].push({ id: D.seq++, type: drawType, l1: D.draft.l1, p1: D.draft.p1, l2: D.draft.l2, p2: D.draft.p2 }); setDrawTool(null); }
+        else {
+          D.draft.l2 = pt.logical; D.draft.p2 = pt.price;
+          const distance = Math.abs(D.draft.l2 - D.draft.l1) + Math.abs(D.draft.p2 - D.draft.p1);
+          if (drawType === 'line' && distance < 0.02) {
+            redrawDrawings(key);
+            return;
+          }
+          D.items[key].push({ id: D.seq++, type: drawType, l1: D.draft.l1, p1: D.draft.p1, l2: D.draft.l2, p2: D.draft.p2 });
+          setDrawTool(null);
+        }
 
       } else {
 
@@ -7725,7 +8134,13 @@ function initDrawingInteractions() {
 
       e.preventDefault(); e.stopPropagation();
 
-      D.drag = { chartKey: target.dataset.ck, itemId: Number(target.dataset.id), part: target.dataset.part };
+      const chartKey = target.dataset.ck, itemId = Number(target.dataset.id), part = target.dataset.part;
+      const { chart, cs, elId } = getChartHandles(chartKey);
+      const rect = document.getElementById(elId).getBoundingClientRect();
+      const sx = chart.timeScale().coordinateToLogical(e.clientX - rect.left);
+      const sy = cs.coordinateToPrice(e.clientY - rect.top);
+      const item = D.items[chartKey].find(x => x.id === itemId);
+      D.drag = { chartKey, itemId, part, startLogical: sx, startPrice: sy, original: item ? { ...item } : null };
 
     });
 
@@ -7759,7 +8174,21 @@ function initDrawingInteractions() {
 
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
 
-
+    if (item.type === 'line') {
+      const logical = chart.timeScale().coordinateToLogical(x);
+      const price = cs.coordinateToPrice(y);
+      if (logical === null || price === null || !Number.isFinite(logical) || !Number.isFinite(price) || price <= 0) return;
+      const px = round2(price);
+      if (part === 'p1') { item.l1 = logical; item.p1 = px; }
+      else if (part === 'p2') { item.l2 = logical; item.p2 = px; }
+      else if (part === 'move' && D.drag.original) {
+        const dl = logical - D.drag.startLogical, dp = price - D.drag.startPrice, o = D.drag.original;
+        item.l1 = o.l1 + dl; item.l2 = o.l2 + dl;
+        item.p1 = round2(Math.max(0.01, o.p1 + dp)); item.p2 = round2(Math.max(0.01, o.p2 + dp));
+      }
+      redrawDrawings(chartKey);
+      return;
+    }
 
     if (part === 'l1' || part === 'l2') {
 
@@ -8495,7 +8924,7 @@ function startNewRound() {
 
   const roundTxt = G.isInfinite ? '無限模式（手動點擊結算）' : `預計推演 ${G.roundLen} 個交易日`;
 
-  logEvent(`🎲 新開一局！初始資金 ${fmtN(G.initCap)} 元，${roundTxt}。可用圖表上方「📏 價格範圍」與「📈 多頭R:R／📉 空頭R:R」量測風報比後再下單。`);
+  logEvent(`🎲 新開一局！初始資金 ${fmtN(G.initCap)} 元，${roundTxt}。可用圖表上方「／ 趨勢線」先點起點、移動預覽後點終點；完成後可拖曳兩端或整條線，也可使用價格範圍與 R:R 工具。`);
 
   setTradeMode('cash');
 
@@ -9341,18 +9770,26 @@ function setFwQty(inpId, ratio) {
 function updateClosePreview() {
 
   const pos = G.book[fwSelectedBucket]; if (!pos) return;
-
-  const q = Math.max(1, Math.min(pos.qty, parseInt(document.getElementById('fwMktQty').value, 10) || 1));
+  const alreadyQ = G.pendingOrders.filter(o => o.action === 'close' && o.bucket === fwSelectedBucket).reduce((sum, o) => sum + o.qty, 0);
+  const availableQ = Math.max(0, pos.qty - alreadyQ);
+  const previewEl = document.getElementById('fwMktPrev');
+  if (availableQ <= 0) {
+    previewEl.innerHTML = '<span style="color:#fbbf24">此部位的可平倉張數已全數掛單；請先撤銷既有平倉委託。</span>';
+    return;
+  }
+  const q = Math.max(1, Math.min(availableQ, parseInt(document.getElementById('fwMktQty').value, 10) || 1));
 
   const ot = document.getElementById('fwCloseOrdType').value;
 
   const px = ot === 'limit' ? (parseFloat(document.getElementById('fwClosePx').value) || getCurPrice()) : getCurPrice();
 
   const bm = BUCKET_META[fwSelectedBucket], gross = (bm.dir === 'long' ? (px - pos.avgPrice) : (pos.avgPrice - px)) * q * 1000;
+  const ownCapPart = (pos.ownCap || 0) * q / Math.max(1, pos.qty);
+  const grossPct = ownCapPart > 0 ? gross / ownCapPart * 100 : 0;
 
   document.getElementById('fwMktPrev').innerHTML =
 
-    `委託平倉 <b>${bm.name} ${q} 張</b>（剩餘 ${pos.qty - q} 張）｜${ot === 'limit' ? `限價 <b>${fmtP(px)}</b>` : `次日開盤市價（參考價 ${fmtP(px)}）`}，預估毛損益 <b class="${gross>=0?'up-txt':'dn-txt'}">${fmtN(gross)} 元</b>`;
+    `委託平倉 <b>${bm.name} ${q} 張</b>（剩餘 ${pos.qty - q} 張）｜${ot === 'limit' ? `限價 <b>${fmtP(px)}</b>` : `次日開盤市價（參考價 ${fmtP(px)}）`}，預估毛損益 <b class="${gross>=0?'up-txt':'dn-txt'}">${gross>=0?'+':''}${fmtN(gross)} 元（${grossPct>=0?'+':''}${grossPct.toFixed(2)}%）</b><br><span style="color:#a99dbb;font-size:.72rem">報酬率以本次平倉部位分攤的自有資金／保證金為基準，尚未扣除未來平倉手續費與交易稅。</span>`;
 
 }
 
@@ -9619,7 +10056,7 @@ function refreshCloseModal() {
 
     <div>目前槓桿率：<b style="color:${Math.abs(netLev)>1.5?UP:GOLD}">${netLev>=0?'+':''}${netLev.toFixed(2)}x</b></div>
 
-    <div>合計未實現：<b class="${unPnl>=0?'up-txt':'dn-txt'}">${fmtN(unPnl)} (${unPct>=0?'+':''}${unPct.toFixed(2)}%)</b></div>
+    <div>合計未實現：<b class="${unPnl>=0?'up-txt':'dn-txt'}">${fmtN(unPnl)} 元（${unPct>=0?'+':''}${unPct.toFixed(2)}%）</b></div>
 
     <div>本局已實現：<b class="${realized>=0?'up-txt':'dn-txt'}">${fmtN(realized)} 元</b></div>`;
 
@@ -9636,6 +10073,7 @@ function refreshCloseModal() {
     const intCost = k === 'margin' ? getMarginTotalInt(pos, bar.time) : 0;
 
     const u = (bm.dir === 'long' ? (mkt - ent) : (ent - mkt)) - intCost;
+    const posPct = pos.ownCap > 0 ? u / pos.ownCap * 100 : 0;
 
     const extra = k === 'margin' ? `借 ${(pos.loan/10000).toFixed(1)}萬` : (k === 'short' ? `保 ${(pos.ownCap/10000).toFixed(1)}萬` : `值 ${(mkt/10000).toFixed(1)}萬`);
 
@@ -9645,7 +10083,7 @@ function refreshCloseModal() {
 
       均 ${fmtP(pos.avgPrice)}｜${extra}<br>
 
-      <span class="${u>=0?'up-txt':'dn-txt'}">${u>=0?'+':''}${fmtN(u)}</span>
+      <span class="${u>=0?'up-txt':'dn-txt'}">${u>=0?'+':''}${fmtN(u)} 元（${posPct>=0?'+':''}${posPct.toFixed(2)}%）</span>
 
     </div>`;
 
@@ -10848,11 +11286,12 @@ def _df_to_game_bars(df):
 
         return []
 
+    d = _normalize_daily_frame(df)
     out = []
 
-    for idx, r in df.iterrows():
+    for idx, r in d.iterrows():
 
-        dt = idx.strftime("%Y-%m-%d")
+        dt = pd.Timestamp(idx).strftime("%Y-%m-%d")
 
         c = float(r["Close"])
 
