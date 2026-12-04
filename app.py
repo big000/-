@@ -976,8 +976,8 @@ def load_fx_intraday():
     requested_start = start
     sub = d[(d.index >= start) & (d.index <= end)].copy()
     used_fallback = False
-    if len(sub) < 3:
-        # 非交易日、報價源尚未更新或當日未開市時，退回最近一個有足夠資料的有效時段。
+    if sub.empty:
+        # 只有完全沒有視窗內報價才退回最近有效時段；1-2 筆最新報價也必須留在原本時間位置。
         candidate_days = sorted({x.date() for x in d.index if x.date() <= requested_start.date()}, reverse=True)
         for day in candidate_days:
             candidate_start = TZ.localize(datetime.combine(day, dtime(9, 0)))
@@ -2143,7 +2143,7 @@ BASE = LW + (
 
     '#lg{position:absolute;left:12px;top:8px;z-index:5;font-size:13px;line-height:1.7;color:#cfcfd8;pointer-events:none;text-shadow:0 0 5px #000;max-width:52%}'
 
-    '#status{position:absolute;right:12px;top:8px;z-index:7;padding:6px 10px;border-radius:7px;background:rgba(25,25,32,.92);border:1px solid #454552;color:#e5e7eb;font-size:12px;font-weight:800;max-width:44%;text-align:right;line-height:1.4;pointer-events:none}'
+    '#status{position:absolute;right:76px;top:8px;z-index:7;padding:5px 9px;border-radius:7px;background:rgba(25,25,32,.94);border:1px solid #454552;color:#e5e7eb;font-size:11px;font-weight:800;max-width:min(48%,520px);text-align:right;line-height:1.35;pointer-events:none;white-space:normal;box-sizing:border-box}'
 
     '#status.status-live{border-color:rgba(34,197,94,.65);color:#86efac}#status.status-pending{border-color:rgba(250,204,21,.5);color:#fde68a}#status.status-off{border-color:#52525b;color:#d4d4d8}'
 
@@ -2497,11 +2497,12 @@ INTRA_JS = (
 
 
 FX_INTRA_JS = (
+    'const fmtTW=ts=>new Intl.DateTimeFormat("zh-TW",{timeZone:"Asia/Taipei",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(ts*1000));'
     'chart=mk({handleScroll:false,handleScale:false,'
-    'localization:{timeFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);return pad(d.getUTCMonth()+1)+"/"+pad(d.getUTCDate())+" "+pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())}return String(t)}},'
-    'timeScale:{visible:true,borderColor:"#1f1f26",timeVisible:true,secondsVisible:false,fixLeftEdge:false,fixRightEdge:false,rightOffset:0,'
-    'tickMarkFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000),h=d.getUTCHours(),m=d.getUTCMinutes();return(h===9&&m===0)?(pad(d.getUTCMonth()+1)+"/"+pad(d.getUTCDate())+" 09:00"):(pad(h)+":"+pad(m))}return String(t)}},'
-    'rightPriceScale:{borderColor:"#1f1f26",scaleMargins:{top:.10,bottom:.10}}});'
+    'localization:{timeFormatter:t=>typeof t==="number"?fmtTW(t):String(t)},'
+    'timeScale:{visible:true,borderColor:"#1f1f26",timeVisible:true,secondsVisible:false,fixLeftEdge:true,fixRightEdge:true,rightOffset:0,'
+    'tickMarkFormatter:t=>typeof t==="number"?fmtTW(t):String(t)},'
+    'rightPriceScale:{borderColor:"#1f1f26",scaleMargins:{top:.12,bottom:.12}}});'
     'const fxUp=DN,fxDn=UP,fmt={type:"price",precision:4,minMove:.0001};'
     'const fx=chart.addBaselineSeries({baseValue:{type:"price",price:D.base},topLineColor:fxUp,'
     'topFillColor1:"rgba(34,197,94,.03)",topFillColor2:"rgba(34,197,94,.30)",'
@@ -2509,19 +2510,20 @@ FX_INTRA_JS = (
     'lineWidth:2,priceLineVisible:false,lastValueVisible:true,priceFormat:fmt});'
     'const ptMap=new Map();D.pts.forEach(p=>{if(p[0]>=D.startTs&&p[0]<=D.endTs)ptMap.set(p[0],p);});'
     'const sortedPts=Array.from(ptMap.values()).sort((a,b)=>a[0]-b[0]);'
-    'const seriesData=[];if(!ptMap.has(D.startTs))seriesData.push({time:D.startTs});'
+    'const seriesData=[{time:D.startTs}];'
     'sortedPts.forEach(p=>seriesData.push({time:p[0],value:p[2]}));'
-    'if(!ptMap.has(D.endTs))seriesData.push({time:D.endTs});seriesData.sort((a,b)=>a.time-b.time);fx.setData(seriesData);'
+    'if(D.endTs>D.startTs)seriesData.push({time:D.endTs});'
+    'seriesData.sort((a,b)=>a.time-b.time);fx.setData(seriesData);'
     'fx.createPriceLine({price:D.base,color:"rgba(255,255,255,.58)",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"觀察基準 "+D.base.toFixed(4)});'
     'if(D.closePx!=null)fx.createPriceLine({price:D.closePx,color:"#facc15",lineWidth:2,lineStyle:2,axisLabelVisible:true,title:D.closeLabel+" "+D.closePx.toFixed(4)});'
-    'const setWindow=()=>{try{chart.timeScale().setVisibleRange({from:D.startTs,to:D.endTs});}catch(e){chart.timeScale().setVisibleLogicalRange({from:0,to:Math.max(2,seriesData.length-1)});}};'
-    'setWindow();window.redraw=setWindow;setTimeout(setWindow,80);setTimeout(setWindow,300);'
+    'const setWindow=()=>{try{chart.timeScale().setVisibleRange({from:D.startTs,to:D.endTs});}catch(e){chart.timeScale().fitContent();}};'
+    'setWindow();requestAnimationFrame(setWindow);setTimeout(setWindow,120);'
+    'window.redraw=setWindow;'
     'const statusEl=document.getElementById("status");if(statusEl){statusEl.textContent=D.status||"固定觀察窗";statusEl.className="status-"+(D.statusClass||"off");}'
-    'function show(t){let p=ptMap.get(t);if(!p&&sortedPts.length){let lo=0,hi=sortedPts.length-1;while(lo<hi){const mid=(lo+hi+1)>>1;if(sortedPts[mid][0]<=t)lo=mid;else hi=mid-1;}p=sortedPts[lo];}'
-    'if(!p){lg.textContent="尚無可用匯率報價｜沿用最近交易時段";return;}'
-    'const dt=new Date(p[0]*1000),delta=p[2]-D.base,clr=delta>=0?fxUp:fxDn,sg=delta>=0?"+":"",pc=D.base?delta/D.base*100:0;'
-    'const session=p[0]<=D.closeTs?"開盤／收盤前區間":"盤後／隔夜區間";'
-    'lg.innerHTML=`<b style="color:${clr}">${pad(dt.getUTCMonth()+1)}/${pad(dt.getUTCDate())} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}｜${session}</b><br>USD/TWD <b>${Number(p[2]).toFixed(4)}</b> <span style="color:${clr}">${sg}${delta.toFixed(4)} (${sg}${pc.toFixed(2)}%)</span>｜基準 ${Number(D.base).toFixed(4)}<br><span style="color:#6ee7a1">綠＝美元升值／台幣貶值（台股偏空）</span>；<span style="color:#ff7b86">紅＝美元走弱／台幣升值（台股偏多）</span>`;}'
+    'function nearestAt(t){if(!sortedPts.length)return null;let lo=0,hi=sortedPts.length-1;while(lo<hi){const mid=(lo+hi+1)>>1;if(sortedPts[mid][0]<=t)lo=mid;else hi=mid-1;}return sortedPts[lo][0]<=t?sortedPts[lo]:sortedPts[0];}'
+    'function show(t){const p=nearestAt(t);if(!p){lg.textContent="尚無可用匯率報價｜沿用最近交易時段";return;}'
+    'const dt=fmtTW(p[0]),delta=p[2]-D.base,clr=delta>=0?fxUp:fxDn,sg=delta>=0?"+":"",pc=D.base?delta/D.base*100:0;'
+    'lg.innerHTML=`<b style="color:${clr}">${dt}</b> USD/TWD <b>${Number(p[2]).toFixed(4)}</b> <span style="color:${clr}">${sg}${delta.toFixed(4)} (${sg}${pc.toFixed(2)}%)</span>｜基準 ${Number(D.base).toFixed(4)}<br><span style="color:#6ee7a1">綠＝台幣貶值／台股偏空</span>；<span style="color:#ff7b86">紅＝台幣升值／台股偏多</span>`;}'
     'chart.subscribeCrosshairMove(q=>{if(q&&q.time!=null)show(tkey(q.time));});show(sortedPts.length?sortedPts[sortedPts.length-1][0]:D.startTs);'
     '</script>'
 )
@@ -2656,7 +2658,7 @@ def taiwan_session_status(d):
     return {"text": f"休市時段｜最近報價 {last_text}", "class": "off"}
 
 
-def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, dur_min=270, grid_sec=1800):
+def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, dur_min=270, grid_sec=1800, session_close=None, session_date=None):
     off = 8 * 3600
     d_clean = d.dropna(subset=["Close"]).sort_index()
     d_clean = d_clean[~d_clean.index.duplicated(keep="last")]
@@ -2670,13 +2672,29 @@ def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, du
     ref_day = d_clean.index[-1].date() if not d_clean.empty else datetime.now(TZ).date()
     start_dt = TZ.localize(datetime.combine(ref_day, dtime(start_hr, 0)))
     end_dt = start_dt + timedelta(minutes=dur_min)
+    # 00631L 的 Yahoo 5 分 K 有時最後停在 13:20；若當日日線有官方收盤價，
+    # 以該官方價補上 13:30 收盤點，避免分時線在收盤前 10 分鐘中斷。
+    close_was_added = False
+    close_day = pd.Timestamp(session_date).date() if session_date is not None else ref_day
+    if session_close is not None and close_day == ref_day and end_dt.time() == dtime(13, 30):
+        try:
+            close_value = float(session_close)
+            if np.isfinite(close_value) and close_value > 0:
+                close_ts = int(end_dt.timestamp()) + off
+                if not pts or close_ts > pts[-1][0]:
+                    pts.append([close_ts, round(close_value - float(prev), 4), round(close_value, 2)])
+                    close_was_added = True
+        except (TypeError, ValueError):
+            pass
+    pts.sort(key=lambda x: x[0])
     status = taiwan_session_status(d_clean)
+    status_text = status["text"] + ("｜13:30 官方收盤價已補齊" if close_was_added else "")
     data = dict(
         pts=pts, prev=float(prev),
         startTs=int(start_dt.timestamp()) + off,
         endTs=int(end_dt.timestamp()) + off,
         step=int(step),
-        status=status["text"], statusClass=status["class"],
+        status=status_text, statusClass=status["class"],
     )
     js = INTRA_JS.replace("__FLOOR__", str(floor)).replace("__DEC__", str(dec)).replace("__MM__", str(mm))
     html = (BASE + js).replace("__H__", str(h)).replace("__DATA__", json.dumps(data, ensure_ascii=False))
@@ -2684,8 +2702,7 @@ def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, du
 
 
 def fx_intraday_html(d, h=390, daily=None):
-    """固定顯示一個交易觀察時段；匯率使用真實價格座標，休市時沿用最近有效時段。"""
-    off = 8 * 3600
+    """顯示完整觀察時間窗；報價依真實 Unix 時間定位，未來空白時間保留在右側。"""
     d_clean = (d.dropna(subset=["Close"]).sort_index()
                if isinstance(d, pd.DataFrame) and "Close" in d.columns else pd.DataFrame())
     if not d_clean.empty:
@@ -2706,13 +2723,14 @@ def fx_intraday_html(d, h=390, daily=None):
 
     now = datetime.now(TZ)
     fallback = bool(d.attrs.get("window_fallback", False)) if isinstance(d, pd.DataFrame) else False
+
     if d_clean.empty and daily is not None and not daily.empty:
         daily_local = _normalize_daily_frame(daily)
         last_day = daily_local.index[-1].date()
         last_close = float(daily_local["Close"].iloc[-1])
         start = TZ.localize(datetime.combine(last_day, dtime(9, 0)))
         end = start + timedelta(hours=24)
-        ts0, ts1 = int(start.timestamp()) + off, int(end.timestamp()) + off
+        ts0, ts1 = int(start.timestamp()), int(end.timestamp())
         data = dict(pts=[[ts0, last_close, last_close]], base=last_close,
                     closePx=last_close, closeLabel="最近可用收盤參考", closeTs=ts0,
                     startTs=ts0, endTs=ts1,
@@ -2721,8 +2739,9 @@ def fx_intraday_html(d, h=390, daily=None):
         return (BASE + FX_INTRA_JS).replace("__H__", str(h)).replace(
             "__DATA__", json.dumps(data, ensure_ascii=False))
 
+    # 保留原時間窗內所有報價；少於三筆不代表應該切換視窗。
     window = d_clean[(d_clean.index >= start) & (d_clean.index <= end)] if not d_clean.empty else pd.DataFrame()
-    pts = [[int(pd.Timestamp(t).timestamp()) + off, float(v), float(v)]
+    pts = [[int(pd.Timestamp(t).timestamp()), float(v), float(v)]
            for t, v in window["Close"].items()] if not window.empty else []
     pts.sort(key=lambda x: x[0])
 
@@ -2751,15 +2770,15 @@ def fx_intraday_html(d, h=390, daily=None):
         else:
             close_px, close_label = previous_close, "上一交易日收盤（當日尚未收盤）"
 
-    start_ts, end_ts = int(start.timestamp()) + off, int(end.timestamp()) + off
-    close_ts = int(close_cutoff.timestamp()) + off
+    start_ts, end_ts = int(start.timestamp()), int(end.timestamp())
+    close_ts = int(close_cutoff.timestamp())
     latest_dt = window.index[-1].to_pydatetime() if not window.empty else None
     stale = latest_dt is None or (now - latest_dt).total_seconds() > 45 * 60
     latest_text = latest_dt.strftime("%m/%d %H:%M") if latest_dt else "無報價"
-    status_text = (f"固定視窗 {start:%m/%d %H:%M} → {end:%m/%d %H:%M}｜最新報價 {latest_text}｜"
+    status_text = (f"時間窗 {start:%m/%d %H:%M} → {end:%m/%d %H:%M}｜最後報價 {latest_text}｜"
                    f"{'沿用最近有效時段' if fallback or stale else '報價更新中'}")
     if close_px is not None:
-        status_text += f"｜參考收盤 {close_px:.4f}"
+        status_text += f"｜收盤參考 {close_px:.4f}"
 
     data = dict(pts=pts, base=float(base), closePx=close_px, closeLabel=close_label,
                 closeTs=close_ts, startTs=start_ts, endTs=end_ts,
@@ -4114,7 +4133,10 @@ def strategy_page():
 
             else:
 
-                components.html(intraday_html(d, prev_close(df, d), h=390, step=300, floor=0.5, dec=2, mm=0.01), height=400)
+                components.html(intraday_html(
+                    d, prev_close(df, d), h=390, step=300, floor=0.5, dec=2, mm=0.01,
+                    session_close=(float(df["Close"].iloc[-1]) if not df.empty else None),
+                    session_date=(df.index[-1] if not df.empty else None)), height=400)
 
         else:
 
