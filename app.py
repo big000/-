@@ -320,36 +320,24 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
 
 }
 
+.st-key-vote_card [data-testid="stSelectbox"] [data-baseweb="select"],
+.st-key-strat_card [data-testid="stSelectbox"] [data-baseweb="select"],
 .st-key-vote_card [data-testid="stSelectbox"] [data-baseweb="select"] > div,
-
 .st-key-strat_card [data-testid="stSelectbox"] [data-baseweb="select"] > div,
-
 .st-key-vote_card [data-baseweb="select"] > div,
-
 .st-key-strat_card [data-baseweb="select"] > div{
-
   background-color:#282138!important;
-
   border:1px solid #584b78!important;
-
   border-radius:8px!important;
-
   color:#ffffff!important;
-
 }
-
-.st-key-vote_card [data-baseweb="select"] *,
-
-.st-key-strat_card [data-baseweb="select"] *{
-
-  background-color:transparent!important;
-
+.st-key-vote_card [data-baseweb="select"] span,
+.st-key-vote_card [data-baseweb="select"] div,
+.st-key-strat_card [data-baseweb="select"] span,
+.st-key-strat_card [data-baseweb="select"] div{
   color:#ffffff!important;
-
   -webkit-text-fill-color:#ffffff!important;
-
   font-weight:800!important;
-
 }
 
 .st-key-vote_card [data-baseweb="select"] svg,
@@ -887,10 +875,11 @@ def load_intraday():
 
 
 def _fx_window_bounds(now=None):
+    """時間序：Day 1 09:00 → Day 1 13:30 (盤中) → 隔夜 → Day 2 09:00 → Day 2 13:30 (28.5小時)"""
     now = now or datetime.now(TZ)
-    start_day = now.date() if now.time() >= dtime(9, 0) else (now.date() - timedelta(days=1))
+    start_day = now.date() if now.time() > dtime(13, 30) else (now.date() - timedelta(days=1))
     start = TZ.localize(datetime.combine(start_day, dtime(9, 0)))
-    return start, start + timedelta(days=1)
+    return start, start + timedelta(hours=28, minutes=30)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -907,7 +896,7 @@ def load_fx_intraday():
     if len(sub) < 3:
         for day in sorted(set(d.index.date), reverse=True):
             candidate_start = TZ.localize(datetime.combine(day, dtime(9, 0)))
-            candidate_end = candidate_start + timedelta(days=1)
+            candidate_end = candidate_start + timedelta(hours=28, minutes=30)
             candidate = d[(d.index >= candidate_start) & (d.index <= candidate_end)].copy()
             if len(candidate) >= 3:
                 sub, start, end = candidate, candidate_start, candidate_end
@@ -2133,7 +2122,7 @@ DAILY_JS = (
 
     'measureReset.addEventListener("click",()=>{measurePoints=[];measureMode=false;measureToggle.classList.remove("active");measureToggle.textContent="📏 測量K棒";refreshMeasureMarkers();refreshMeasureResult();});'
 
-    'chart.subscribeClick(param=>{if(!measureMode||!param.time)return;const bar=param.seriesData&&param.seriesData.get(cs);if(!bar||!idx.hasOwnProperty(param.time))return;const i=idx[param.time];if(measurePoints.length>=2)measurePoints=[];measurePoints.push({time:String(param.time),price:Number(bar.close),index:i});refreshMeasureMarkers();refreshMeasureResult();if(measurePoints.length===2){measureMode=false;measureToggle.classList.remove("active");measureToggle.textContent="📏 再次量測";}});'
+    'chart.subscribeClick(param=>{if(!measureMode||!param.time)return;const tk=tkey(param.time);const bar=param.seriesData&&param.seriesData.get(cs);if(!bar||!idx.hasOwnProperty(tk))return;const i=idx[tk];if(measurePoints.length>=2)measurePoints=[];measurePoints.push({time:String(tk),price:Number(bar.close),index:i});refreshMeasureMarkers();refreshMeasureResult();if(measurePoints.length===2){measureMode=false;measureToggle.classList.remove("active");measureToggle.textContent="📏 再次量測";}});'
 
     'const vs=chart.addHistogramSeries({priceFormat:{type:"volume"},priceScaleId:"v",lastValueVisible:false,priceLineVisible:false});'
 
@@ -2190,75 +2179,67 @@ DAILY_LINE_JS = (
 
 
 INTRA_JS = (
-
     'chart=mk({handleScroll:false,handleScale:false,'
-
     'localization:{timeFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);return pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())}return String(t)}},'
-
     'timeScale:{visible:true,borderColor:"#1f1f26",timeVisible:true,secondsVisible:false,fixLeftEdge:true,fixRightEdge:true,rightOffset:0,'
-
     'tickMarkFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);return pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())}return String(t)}},'
-
     'rightPriceScale:{borderColor:"#1f1f26",scaleMargins:{top:.08,bottom:.08}}});'
-
     'const s=chart.addBaselineSeries({baseValue:{type:"price",price:0},topLineColor:UP,topFillColor1:"rgba(255,77,90,.38)",topFillColor2:"rgba(255,77,90,.03)",'
-
     'bottomLineColor:DN,bottomFillColor1:"rgba(34,197,94,.03)",bottomFillColor2:"rgba(34,197,94,.38)",lineWidth:2,priceLineVisible:false,'
-
     'priceFormat:{type:"custom",minMove:__MM__,formatter:v=>(D.prev+v).toLocaleString("en",{minimumFractionDigits:__DEC__,maximumFractionDigits:__DEC__})},'
-
     'autoscaleInfoProvider:o=>{const r=o();if(!r||!r.priceRange)return{priceRange:{minValue:-__FLOOR__,maxValue:__FLOOR__}};'
-
     'let hi=Math.max(r.priceRange.maxValue,0),lo=Math.min(r.priceRange.minValue,0),sp=hi-lo;'
-
     'if(sp<__FLOOR__){const mid=(hi+lo)/2;hi=mid+__FLOOR__/2;lo=mid-__FLOOR__/2;sp=__FLOOR__;}'
-
     'const padY=sp*0.08;return{priceRange:{minValue:lo-padY,maxValue:hi+padY}}}});'
-
     'const have={};D.pts.forEach(p=>have[p[0]]=p);'
-
-    's.setData(D.pts.map(p=>({time:p[0],value:p[1]})));'
-
+    'const fullMap=new Map();'
+    'for(let ts=D.startTs;ts<=D.endTs;ts+=D.step){fullMap.set(ts,have[ts]?{time:ts,value:have[ts][1]}:{time:ts});}'
+    'D.pts.forEach(p=>{if(!fullMap.has(p[0]))fullMap.set(p[0],{time:p[0],value:p[1]});});'
+    'const fullData=Array.from(fullMap.values()).sort((a,b)=>a.time-b.time);'
+    's.setData(fullData);'
     's.createPriceLine({price:0,color:"rgba(255,255,255,.6)",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"昨收 "+f2(D.prev)});'
-
     'chart.timeScale().fitContent();'
-
     'const statusEl=document.getElementById("status");if(statusEl){statusEl.textContent=D.status||"行情狀態未提供";statusEl.className="status-"+(D.statusClass||"off");}'
-
     'window.redraw=()=>{chart.timeScale().fitContent()};'
-
     'setTimeout(()=>chart.timeScale().fitContent(),80);'
-
     'function show(t){const p=have[t]||D.pts[D.pts.length-1];if(!p){lg.textContent="尚無資料";return}'
-
     'const ch=p[1],pc=ch/D.prev*100,c=ch>=0?UP:DN,sg=ch>=0?"+":"",d=new Date(p[0]*1000);'
-
     'lg.innerHTML=`<b style="color:#fff">${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}</b> 價格 <b style="color:${c}">${f2(p[2])}</b> <span style="color:${c}">${sg}${f2(ch)} (${sg}${pc.toFixed(2)}%)</span> 昨收 ${f2(D.prev)}`}'
-
     'chart.subscribeCrosshairMove(q=>show(tkey(q.time)));show();</script>'
-
 )
 
 
 
 FX_INTRA_JS = (
     'chart=mk({handleScroll:false,handleScale:false,'
-    'localization:{timeFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);return pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())}return String(t)}},'
+    'localization:{timeFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);return pad(d.getUTCMonth()+1)+"/"+pad(d.getUTCDate())+" "+pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())}return String(t)}},'
     'timeScale:{visible:true,borderColor:"#1f1f26",timeVisible:true,secondsVisible:false,fixLeftEdge:true,fixRightEdge:true,rightOffset:0,'
-    'tickMarkFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);return pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())}return String(t)}},'
+    'tickMarkFormatter:t=>{if(typeof t==="number"){const d=new Date(t*1000);const h=d.getUTCHours(),m=d.getUTCMinutes();return (h===9&&m===0)?(pad(d.getUTCMonth()+1)+"/"+pad(d.getUTCDate())+" 09:00"):(pad(h)+":"+pad(m))}return String(t)}},'
     'rightPriceScale:{borderColor:"#1f1f26",scaleMargins:{top:.08,bottom:.08}}});'
     'const fmt={type:"custom",minMove:.01,formatter:v=>(D.base+v).toFixed(2)};'
     'const day=chart.addBaselineSeries({baseValue:{type:"price",price:0},topLineColor:UP,topFillColor1:"rgba(255,77,90,.34)",topFillColor2:"rgba(255,77,90,.03)",bottomLineColor:DN,bottomFillColor1:"rgba(34,197,94,.03)",bottomFillColor2:"rgba(34,197,94,.34)",lineWidth:2,priceLineVisible:false,priceFormat:fmt});'
     'const night=chart.addBaselineSeries({baseValue:{type:"price",price:0},topLineColor:"#8b7cff",topFillColor1:"rgba(139,124,255,.28)",topFillColor2:"rgba(139,124,255,.02)",bottomLineColor:"#8b7cff",bottomFillColor1:"rgba(139,124,255,.02)",bottomFillColor2:"rgba(139,124,255,.28)",lineWidth:2,priceLineVisible:false,priceFormat:fmt});'
-    'const dayMap=new Map(),nightMap=new Map(),lastTs=D.endTs;'
-    'D.pts.forEach(p=>{if(p[0]<D.startTs||p[0]>D.endTs)return;const dt=new Date(p[0]*1000),mins=dt.getUTCHours()*60+dt.getUTCMinutes(),v={time:p[0],value:p[1]};if(mins>=540&&mins<=810)dayMap.set(p[0],v);else nightMap.set(p[0],v);});'
-    'function rangePoints(m){const a=Array.from(m.values()).sort((x,y)=>x.time-y.time);if(!a.length||a[0].time>D.startTs)a.unshift({time:D.startTs});if(a[a.length-1].time<D.endTs)a.push({time:D.endTs});return a;} '
-    'day.setData(rangePoints(dayMap));night.setData(rangePoints(nightMap));'
+    'const ptMap=new Map();D.pts.forEach(p=>{if(p[0]>=D.startTs&&p[0]<=D.endTs)ptMap.set(p[0],p);});'
+    'const allTsSet=new Set();'
+    'for(let ts=D.startTs;ts<=D.endTs;ts+=300)allTsSet.add(ts);'
+    'ptMap.forEach((_,ts)=>allTsSet.add(ts));'
+    'const allTs=Array.from(allTsSet).sort((a,b)=>a-b);'
+    'const dayArr=[],nightArr=[];'
+    'for(const ts of allTs){'
+    '  const p=ptMap.get(ts);'
+    '  if(!p){dayArr.push({time:ts});nightArr.push({time:ts});continue;}'
+    '  const dt=new Date(ts*1000),mins=dt.getUTCHours()*60+dt.getUTCMinutes();'
+    '  const isDay=(mins>=540&&mins<=810);'
+    '  const isNight=(mins<=540||mins>=810);'
+    '  dayArr.push(isDay?{time:ts,value:p[1]}:{time:ts});'
+    '  nightArr.push(isNight?{time:ts,value:p[1]}:{time:ts});'
+    '}'
+    'day.setData(dayArr);night.setData(nightArr);'
     'day.createPriceLine({price:0,color:"rgba(255,255,255,.55)",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"09:00基準 "+D.base.toFixed(2)});'
-    'chart.timeScale().fitContent();setTimeout(()=>chart.timeScale().fitContent(),80);'
-    'const statusEl=document.getElementById("status");if(statusEl){statusEl.textContent=D.status||"觀察窗 09:00–隔日09:00";statusEl.className="status-off";}'
-    'function show(t){const p=D.pts.find(x=>x[0]===t)||D.pts[D.pts.length-1];if(!p){lg.textContent="尚無資料";return;}const dt=new Date(p[0]*1000),mins=dt.getUTCHours()*60+dt.getUTCMinutes(),isDay=mins>=540&&mins<=810,session=isDay?"台股盤中 09:00–13:30":"盤後／隔夜 13:30–隔日09:00",clr=isDay?(p[1]>=0?UP:DN):"#a99cff",sg=p[1]>=0?"+":"",pc=D.base?p[1]/D.base*100:0;'
-    'lg.innerHTML=`<b style="color:${clr}">${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}｜${session}</b><br>匯率 ${f2(p[2])} <span style="color:${clr}">${sg}${f2(p[1])} (${sg}${pc.toFixed(2)}%)</span>｜基準 ${f2(D.base)}<br><span style="color:#ff7b86">紅</span>/<span style="color:#6ee7a1">綠</span>=盤中；<span style="color:#a99cff">紫</span>=盤後／隔夜`;}'
+    'chart.timeScale().fitContent();window.redraw=()=>{chart.timeScale().fitContent()};setTimeout(()=>chart.timeScale().fitContent(),80);'
+    'const statusEl=document.getElementById("status");if(statusEl){statusEl.textContent=D.status||"觀察窗 09:00–隔日13:30";statusEl.className="status-"+(D.statusClass||"off");}'
+    'function show(t){const p=ptMap.get(t)||D.pts[D.pts.length-1];if(!p){lg.textContent="尚無資料";return;}const dt=new Date(p[0]*1000),mins=dt.getUTCHours()*60+dt.getUTCMinutes(),isDay=mins>=540&&mins<=810,session=isDay?"台股盤中 09:00–13:30":"盤後／隔夜 13:30–隔日09:00",clr=isDay?(p[1]>=0?UP:DN):"#a99cff",sg=p[1]>=0?"+":"",pc=D.base?p[1]/D.base*100:0;'
+    'lg.innerHTML=`<b style="color:${clr}">${pad(dt.getUTCMonth()+1)}/${pad(dt.getUTCDate())} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}｜${session}</b><br>匯率 ${f2(p[2])} <span style="color:${clr}">${sg}${f2(p[1])} (${sg}${pc.toFixed(2)}%)</span>｜基準 ${f2(D.base)}<br><span style="color:#ff7b86">紅</span>/<span style="color:#6ee7a1">綠</span>=盤中；<span style="color:#a99cff">紫</span>=盤後／隔夜`;}'
     'chart.subscribeCrosshairMove(q=>show(tkey(q.time)));show();</script>'
 )
 
@@ -2358,8 +2339,17 @@ def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, du
             continue
         seen.add(ts)
         pts.append([ts, round(float(c) - float(prev), 4), round(float(c), 2)])
+    ref_day = d_clean.index[-1].date() if not d_clean.empty else datetime.now(TZ).date()
+    start_dt = TZ.localize(datetime.combine(ref_day, dtime(start_hr, 0)))
+    end_dt = start_dt + timedelta(minutes=dur_min)
     status = taiwan_session_status(d_clean)
-    data = dict(pts=pts, prev=float(prev), status=status["text"], statusClass=status["class"])
+    data = dict(
+        pts=pts, prev=float(prev),
+        startTs=int(start_dt.timestamp()) + off,
+        endTs=int(end_dt.timestamp()) + off,
+        step=int(step),
+        status=status["text"], statusClass=status["class"],
+    )
     js = INTRA_JS.replace("__FLOOR__", str(floor)).replace("__DEC__", str(dec)).replace("__MM__", str(mm))
     return (BASE + js).replace("__H__", str(h)).replace("__DATA__", json.dumps(data, ensure_ascii=False))
 
@@ -2379,7 +2369,7 @@ def fx_intraday_html(d, h=390):
             start = start.astimezone(TZ)
     else:
         start, _ = _fx_window_bounds()
-    end = start + timedelta(days=1)
+    end = start + timedelta(hours=28, minutes=30)
     base = float(d_clean["Close"].iloc[0])
     pts, seen = [], set()
     for t, value in d_clean["Close"].items():
@@ -2391,11 +2381,17 @@ def fx_intraday_html(d, h=390):
         pts.append([ts, round(px - base, 5), round(px, 4)])
     first_ts = int(start.timestamp()) + off
     last_ts = int(end.timestamp()) + off
+    now = datetime.now(TZ)
     latest = _latest_local_timestamp(d_clean)
     latest_text = latest.strftime("%m/%d %H:%M") if latest else "無資料"
-    status = (f"觀察窗 {start:%m/%d} 09:00 → {end:%m/%d} 09:00｜"
-              f"最新報價 {latest_text}｜紅綠=台股盤中，紫色=盤後／隔夜")
-    data = dict(pts=pts, base=base, startTs=first_ts, endTs=last_ts, status=status)
+    is_live = latest is not None and (now - latest).total_seconds() <= 20 * 60 and now < end
+    status_cls = "live" if is_live else "off"
+    phase_txt = "報價更新中" if is_live else "觀察窗紀錄"
+    status = (
+        f"{phase_txt}｜{start:%m/%d} 09:00 → {end:%m/%d} 13:30｜"
+        f"最新 {latest_text}｜紅綠=盤中，紫=盤後／隔夜"
+    )
+    data = dict(pts=pts, base=base, startTs=first_ts, endTs=last_ts, status=status, statusClass=status_cls)
     return (BASE + FX_INTRA_JS).replace("__H__", str(h)).replace("__DATA__", json.dumps(data, ensure_ascii=False))
 
 
@@ -3179,7 +3175,7 @@ def simulate_user_strategy(df, idx_df, params):
         bar_prices = (opens[i], highs[i], lows[i], closes[i])
         if not all(np.isfinite(v) for v in bar_prices):
             return False
-        one_price = max(bar_prices) - min(bar_prices) <= 1e-5
+        one_price = max(bar_prices) - min(bar_prices) <= 1e-3
         if not one_price:
             return False
         change = closes[i] / closes[i - 1] - 1.0
@@ -4339,16 +4335,11 @@ HIGH_IMPACT_WORDS = [
 
 
 def _assign_topic_cluster(title_txt):
-
     t_up = title_txt.upper()
-
     for cl in TOPIC_CLUSTERS:
-
         if any(k.upper() in t_up for k in cl["kw"]):
-
-            return cl["id"], cl["name"], cl["weight"]
-
-    return "general_mkt", "突發焦點 / 財經頭條", 16
+            return cl["id"], cl["name"], 24
+    return "general_mkt", "市場焦點 / 新興題材", 22
 
 
 
@@ -4484,7 +4475,7 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
 
 
 
-    for cat in ("headline", "tw_stock", "us_stock"):
+    for cat in ("headline", "tw_stock", "us_stock", "wd_macro"):
 
         try:
 
@@ -4523,10 +4514,6 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
                         continue
 
                     cid, cname, cw = _assign_topic_cluster(title)
-
-                    if cat == "tw_stock" and cid == "general_mkt":
-
-                        continue
 
                     url = f"https://news.cnyes.com/news/id/{nid}"
 
@@ -4640,6 +4627,7 @@ def fetch_and_select_top10_news(start_iso, end_iso, max_count=MAX_NEWS_COUNT):
     tasks = [
         ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", "財經頭條", "tw_biz", False, 20),
         ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "US Business", "us_biz", False, 12),
+        ("https://news.google.com/rss/headlines/section/topic/WORLD?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", "國際頭條", "tw_world", False, 15),
         (f"https://news.google.com/rss/search?q={urllib.parse.quote(risk_query)}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
         (f"https://news.google.com/rss/search?q={urllib.parse.quote(global_query)}&hl=zh-TW&gl=TW", "財經媒體", "zh_whitelist", False, 15),
     ]
@@ -5361,115 +5349,40 @@ function openAI(mode) {{
 
 
 def _render_snapshot_cards(us_info):
-
     def _chg_html(pct_val, extra_chg=None):
-
         c = UP if pct_val >= 0 else DN
-
         arr = "▲" if pct_val > 0 else ("▼" if pct_val < 0 else "—")
-
         if extra_chg is not None:
-
             return f"<div class='snap-chg' style='color:{c}'>{arr} {extra_chg:+.2f}（{pct_val:+.2f}%）</div>"
-
         return f"<div class='snap-chg' style='color:{c}'>{arr} {pct_val:+.2f}%</div>"
 
-
-
-    cards_html = f"""
-
-    <div class="snap-grid">
-
-      <div class="snap-card">
-
-        <div class="snap-lbl">費半</div>
-
-        <div class="snap-val">{us_info['sox_close']:,.2f}</div>
-
-        {_chg_html(us_info['sox_pct'])}
-
-      </div>
-
-      <div class="snap-card">
-
-        <div class="snap-lbl">台積電 ADR</div>
-
-        <div class="snap-val">{us_info['tsm_close']:,.2f}</div>
-
-        {_chg_html(us_info['tsm_pct'])}
-
-      </div>
-
-      <div class="snap-card">
-
-        <div class="snap-lbl">VIX</div>
-
-        <div class="snap-val">{us_info['vix_close']:,.2f}</div>
-
-        {_chg_html(us_info['vix_pct'])}
-
-      </div>
-
-      <div class="snap-card">
-
-        <div class="snap-lbl">美債 10Y 殖利率</div>
-
-        <div class="snap-val">{us_info['tnx_close']:.2f}%</div>
-
-        {_chg_html(us_info['tnx_pct'])}
-
-      </div>
-
-      <div class="snap-card">
-
-        <div class="snap-lbl">匯率 (USD/TWD)</div>
-
-        <div class="snap-val">{us_info['fx_close']:.2f}</div>
-
-        {_chg_html(us_info['fx_pct'], extra_chg=us_info['fx_chg'])}
-
-      </div>
-
-    </div>
-
-    """
-
+    cards_html = (
+        '<div class="snap-grid">'
+        f'<div class="snap-card"><div class="snap-lbl">費半</div><div class="snap-val">{us_info["sox_close"]:,.2f}</div>{_chg_html(us_info["sox_pct"])}</div>'
+        f'<div class="snap-card"><div class="snap-lbl">台積電 ADR</div><div class="snap-val">{us_info["tsm_close"]:,.2f}</div>{_chg_html(us_info["tsm_pct"])}</div>'
+        f'<div class="snap-card"><div class="snap-lbl">VIX</div><div class="snap-val">{us_info["vix_close"]:,.2f}</div>{_chg_html(us_info["vix_pct"])}</div>'
+        f'<div class="snap-card"><div class="snap-lbl">美債 10Y 殖利率</div><div class="snap-val">{us_info["tnx_close"]:.2f}%</div>{_chg_html(us_info["tnx_pct"])}</div>'
+        f'<div class="snap-card"><div class="snap-lbl">匯率 (USD/TWD)</div><div class="snap-val">{us_info["fx_close"]:.2f}</div>{_chg_html(us_info["fx_pct"], extra_chg=us_info["fx_chg"])}</div>'
+        '</div>'
+    )
     st.markdown(cards_html, unsafe_allow_html=True)
 
 
 
 def _render_tech_card_box(title_label, card):
-
     if not card:
-
         st.warning(f"{title_label} 資料不足，無法產生技術面事實卡。")
-
         return
-
-    html = f"""
-
-    <div class="fact-box">
-
-      <div style="font-size:1.05rem;font-weight:800;color:#ffffff;margin-bottom:6px">
-
-        📊 {title_label}（基準日：{card['date_str']}）
-
-      </div>
-
-      <div><b>• 趨勢與均線位階：</b>{card['trend_fact']}</div>
-
-      <div><b>• 量能變化：</b>{card['vol_fact']}</div>
-
-      <div><b>• K 棒結構：</b>{card['kbar_fact']}</div>
-
-      <div><b>• 關鍵價位：</b>{card['levels_fact']}</div>
-
-      <div><b>• 條件式支撐壓力：</b>{card['cond_fact']}</div>
-
-    </div>
-
-    """
-
+    html = (
+        '<div class="fact-box">'
+        f'<div style="font-size:1.05rem;font-weight:800;color:#ffffff;margin-bottom:6px">📊 {title_label}（基準日：{card["date_str"]}）</div>'
+        f'<div><b>• 趨勢與均線位階：</b>{card["trend_fact"]}</div>'
+        f'<div><b>• 量能變化：</b>{card["vol_fact"]}</div>'
+        f'<div><b>• K 棒結構：</b>{card["kbar_fact"]}</div>'
+        f'<div><b>• 關鍵價位：</b>{card["levels_fact"]}</div>'
+        f'<div><b>• 條件式支撐壓力：</b>{card["cond_fact"]}</div>'
+        '</div>'
+    )
     st.markdown(html, unsafe_allow_html=True)
 
 
@@ -5735,27 +5648,11 @@ def briefing_page():
                 hot_badge = f"<span class='badge-hot'>🔥 跨媒體共識 ({n['consensus']}家)</span>" if n.get("consensus", 1) >= 2 else ""
 
                 st.markdown(
-
-                    f"""<div class="news-item">
-
-                        <a href="{n['url']}" target="_blank" rel="noopener noreferrer">{idx}. {n['title']} ↗</a>
-
-                        <div class="news-meta">
-
-                            {hot_badge}
-
-                            <span class="badge">{n['source']}</span>
-
-                            <span class="badge">{n['cluster_name']}</span>
-
-                            {pub_txt}
-
-                        </div>
-
-                    </div>""",
-
+                    f'<div class="news-item">'
+                    f'<a href="{n["url"]}" target="_blank" rel="noopener noreferrer">{idx}. {n["title"]} ↗</a>'
+                    f'<div class="news-meta">{hot_badge}<span class="badge">{n["source"]}</span><span class="badge">{n["cluster_name"]}</span>{pub_txt}</div>'
+                    f'</div>',
                     unsafe_allow_html=True,
-
                 )
 
 
@@ -5775,25 +5672,11 @@ def briefing_page():
                 pub_txt = f"<span>🕒 {it['pub']}</span>" if it.get("pub") else ""
 
                 st.markdown(
-
-                    f"""<div class="news-item">
-
-                        <a href="{it['url']}" target="_blank" rel="noopener noreferrer">{idx}. 【{it['code']} {it['company']}】{it['title']} ↗</a>
-
-                        <div class="news-meta">
-
-                            <span class="badge-ir">0050 成分股法說會</span>
-
-                            <span class="badge">{it['source']}</span>
-
-                            {pub_txt}
-
-                        </div>
-
-                    </div>""",
-
+                    f'<div class="news-item">'
+                    f'<a href="{it["url"]}" target="_blank" rel="noopener noreferrer">{idx}. 【{it["code"]} {it["company"]}】{it["title"]} ↗</a>'
+                    f'<div class="news-meta"><span class="badge-ir">0050 成分股法說會</span><span class="badge">{it["source"]}</span>{pub_txt}</div>'
+                    f'</div>',
                     unsafe_allow_html=True,
-
                 )
 
 
@@ -9889,7 +9772,7 @@ function stepDays(n) {
     // 00631L 為國內指數 2 倍 ETF，漲跌幅上限為 10% × 2；非 2 倍標的使用 10%。
     const limPct = 0.10 * (G.is2xEtf ? 2 : 1);
     const barPrices = [bar.open, bar.high, bar.low, bar.close].map(Number);
-    const oneWord = barPrices.every(Number.isFinite) && (Math.max(...barPrices) - Math.min(...barPrices) <= 1e-5);
+    const oneWord = barPrices.every(Number.isFinite) && (Math.max(...barPrices) - Math.min(...barPrices) <= 1e-3);
     const dailyChange = prevClose > 0 ? (bar.close / prevClose - 1) : 0;
     const lockedUp = oneWord && dailyChange >= limPct * 0.94;
     const lockedDown = oneWord && dailyChange <= -limPct * 0.94;
