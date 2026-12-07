@@ -12,3 +12,5 @@ feedparser
 gspread
 google-auth
 google-genai
+feedparser
+google-genai
