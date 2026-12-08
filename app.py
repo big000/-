@@ -1,4 +1,566 @@
-import os, io, csv, json, time, re, math, unicodedata
+import sys
+
+if "--worker" in sys.argv:
+    def _run_background_worker():
+        import base64, json, os, random, re, time, unicodedata, urllib.parse
+        import xml.etree.ElementTree as ET
+        from datetime import datetime, timedelta, timezone
+        from email.utils import parsedate_to_datetime
+        import feedparser, requests
+        from google import genai
+        from google.genai import types
+
+        TZ_TW = timezone(timedelta(hours=8))
+        HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        DATA_BRANCH, DB_PATH = "data", "tantan_db.json"
+        MIN_DUR, MAX_AI_DUR, MIN_SUBS = 300, 3600, 3000
+        EMA_DECAY, EMA_CAP, EMA_PRUNE, MAX_DYN_KW = 2.0 / 3.0, 20.0, 1.2, 15
+
+        TRACKED_CHANNELS = [
+            {"name": "王伯達經濟觀點", "cat": "總經資金", "id": "UCPzy3l0-orGovZoN0fx5C_A"},
+            {"name": "M觀點", "cat": "總經資金", "id": "UCT3uWFvKLVpRnEealmRwvrw"},
+            {"name": "阮慕驊", "cat": "總經資金", "id": "UCZBRm-laN9nRac_Jlh1iLiw"},
+            {"name": "游庭皓的財經皓角", "cat": "總經資金", "id": "https://www.youtube.com/@yutinghaofinance"},
+            {"name": "老簡講股｜簡之隊", "cat": "盤勢籌碼", "id": "https://www.youtube.com/@%E7%B0%A1%E4%B9%8B%E9%9A%8A2025"},
+            {"name": "辣個分析師-黎志建", "cat": "盤勢籌碼", "id": "UCkf2mVeZAK7JUwR9JzeVlkQ"},
+            {"name": "統一投顧", "cat": "盤勢籌碼", "id": "UCsaU-82xFFTd1dZk8P53pAw"},
+            {"name": "宏爺講股", "cat": "盤勢籌碼", "id": "https://www.youtube.com/@%E5%AE%8F%E7%88%BA%E8%AC%9B%E8%82%A1"},
+            {"name": "玩股網楚狂人", "cat": "策略心法", "id": "https://www.youtube.com/@MadchuYT"},
+            {"name": "疾速飆風", "cat": "策略心法", "id": "https://www.youtube.com/@%E7%96%BE%E9%80%9F%E9%A3%86%E9%A2%A8"},
+            {"name": "老王愛說笑", "cat": "策略心法", "id": "https://www.youtube.com/@oldwangstock"},
+        ]
+
+        INITIAL_KEYWORDS = [
+            {"keyword": "總經 資金流向 流動性", "type": "evergreen", "axis": "總經資金", "weight": 8.0},
+            {"keyword": "匯率 央行 殖利率 結構", "type": "evergreen", "axis": "總經資金", "weight": 8.0},
+            {"keyword": "美債 聯準會 景氣循環", "type": "evergreen", "axis": "總經資金", "weight": 8.0},
+            {"keyword": "台股 籌碼 外資期貨 盤勢", "type": "evergreen", "axis": "盤勢籌碼", "weight": 8.0},
+            {"keyword": "台股 供應鏈 產業深度分析", "type": "evergreen", "axis": "盤勢籌碼", "weight": 8.0},
+            {"keyword": "法人籌碼 融資維持率 轉折", "type": "evergreen", "axis": "盤勢籌碼", "weight": 8.0},
+            {"keyword": "交易系統 風控 資金控管", "type": "evergreen", "axis": "策略心法", "weight": 8.0},
+            {"keyword": "量化回測 趨勢交易 停損", "type": "evergreen", "axis": "策略心法", "weight": 8.0},
+            {"keyword": "波段交易 心法 賺賠比", "type": "evergreen", "axis": "策略心法", "weight": 8.0},
+            {"keyword": "台幣貶值 出口商 美元", "type": "dynamic", "axis": "動態趨勢", "weight": 6.0},
+            {"keyword": "00631L 正2 槓桿策略", "type": "dynamic", "axis": "動態趨勢", "weight": 6.0},
+            {"keyword": "台積電 CoWoS 先進封裝", "type": "dynamic", "axis": "動態趨勢", "weight": 5.5},
+            {"keyword": "美股 AI伺服器 財報", "type": "dynamic", "axis": "動態趨勢", "weight": 5.5},
+            {"keyword": "台股 大盤 年線 均線", "type": "dynamic", "axis": "動態趨勢", "weight": 5.0},
+        ]
+
+        TW50 = {
+            "2330": ["台積電", "台積"], "2317": ["鴻海"], "2454": ["聯發科"], "2308": ["台達電"],
+            "2382": ["廣達"], "2881": ["富邦金"], "2882": ["國泰金"], "2891": ["中信金"],
+            "2303": ["聯電"], "3711": ["日月光投控", "日月光"], "2412": ["中華電"], "2886": ["兆豐金"],
+            "2884": ["玉山金"], "2885": ["元大金"], "2892": ["第一金"], "2880": ["華南金"],
+            "2883": ["凱基金", "開發金"], "2887": ["台新金"], "2890": ["永豐金"], "5880": ["合庫金"],
+            "1216": ["統一"], "2357": ["華碩"], "2345": ["智邦"], "3231": ["緯創"],
+            "6669": ["緯穎"], "2301": ["光寶科"], "3008": ["大立光"], "3034": ["聯詠"],
+            "2379": ["瑞昱"], "3017": ["奇鋐"], "2327": ["國巨"], "2395": ["研華"],
+            "2383": ["台光電"], "2603": ["長榮"], "2609": ["陽明"], "2615": ["萬海"],
+            "2002": ["中鋼"], "1301": ["台塑"], "1303": ["南亞"], "1326": ["台化"],
+            "6505": ["台塑化"], "2207": ["和泰車"], "2912": ["統一超"], "3045": ["台灣大"],
+            "4904": ["遠傳"], "5871": ["中租-KY", "中租"], "5876": ["上海商銀"], "1101": ["台泥"],
+            "2360": ["致茂"], "3661": ["世芯-KY", "世芯"],
+        }
+        ZH_DOMAINS = ["cna.com.tw", "money.udn.com", "ctee.com.tw", "cnyes.com"]
+
+        repo = os.environ["GITHUB_REPOSITORY"].strip()
+        gh_hdrs = {
+            "Authorization": f"Bearer {os.environ['GITHUB_TOKEN'].strip()}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        yt_key = os.getenv("YOUTUBE_API_KEY", "").strip()
+        gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+
+        def default_db():
+            td = datetime.now(TZ_TW).strftime("%Y-%m-%d")
+            return {
+                "updated_at": datetime.now(TZ_TW).strftime("%Y-%m-%d %H:%M:%S"),
+                "tracked_feed": [], "discovery_feed": [], "blacklist": [], "ir_archive_30d": [],
+                "keywords": [dict(k, likes=0, passes=0, last_decay_date=td, active=True) for k in INITIAL_KEYWORDS],
+            }
+
+        def ensure_branch():
+            r = requests.get(f"https://api.github.com/repos/{repo}/git/ref/heads/{DATA_BRANCH}", headers=gh_hdrs, timeout=15)
+            if r.status_code == 200:
+                return
+            init_txt = json.dumps(default_db(), ensure_ascii=False, indent=2)
+            b = requests.post(f"https://api.github.com/repos/{repo}/git/blobs", headers=gh_hdrs, json={"content": init_txt, "encoding": "utf-8"}, timeout=15)
+            b.raise_for_status()
+            t = requests.post(f"https://api.github.com/repos/{repo}/git/trees", headers=gh_hdrs, json={"tree": [{"path": DB_PATH, "mode": "100644", "type": "blob", "sha": b.json()["sha"]}]}, timeout=15)
+            t.raise_for_status()
+            c = requests.post(f"https://api.github.com/repos/{repo}/git/commits", headers=gh_hdrs, json={"message": "Init tantan_db.json", "tree": t.json()["sha"], "parents": []}, timeout=15)
+            c.raise_for_status()
+            cr = requests.post(f"https://api.github.com/repos/{repo}/git/refs", headers=gh_hdrs, json={"ref": f"refs/heads/{DATA_BRANCH}", "sha": c.json()["sha"]}, timeout=15)
+            if cr.status_code not in (200, 201, 422):
+                cr.raise_for_status()
+            print(f"[DB] 已自動建立孤兒分支 `{DATA_BRANCH}` 與 `{DB_PATH}`")
+
+        def load_db():
+            ensure_branch()
+            r = requests.get(f"https://api.github.com/repos/{repo}/contents/{DB_PATH}", headers=gh_hdrs, params={"ref": DATA_BRANCH}, timeout=15)
+            if r.status_code == 404:
+                return default_db(), None
+            r.raise_for_status()
+            p = r.json()
+            db = json.loads(base64.b64decode(p["content"]).decode("utf-8"))
+            base = default_db()
+            for k, v in base.items():
+                db.setdefault(k, v)
+            if not db.get("keywords"):
+                db["keywords"] = base["keywords"]
+            return db, p["sha"]
+
+        def mutate_db(fn, msg):
+            url = f"https://api.github.com/repos/{repo}/contents/{DB_PATH}"
+            for attempt in range(4):
+                db, sha = load_db()
+                fn(db)
+                db["updated_at"] = datetime.now(TZ_TW).strftime("%Y-%m-%d %H:%M:%S")
+                c30 = int((datetime.now(TZ_TW) - timedelta(days=30)).timestamp())
+                db["tracked_feed"] = [v for v in db["tracked_feed"] if not (v.get("status") == "passed" and int(v.get("published_ts") or 0) < c30)]
+                db["discovery_feed"] = [v for v in db["discovery_feed"] if not (v.get("status") == "passed" and int(v.get("published_ts") or 0) < c30)]
+                body = {"message": msg, "content": base64.b64encode(json.dumps(db, ensure_ascii=False, indent=2).encode("utf-8")).decode("ascii"), "branch": DATA_BRANCH}
+                if sha:
+                    body["sha"] = sha
+                resp = requests.put(url, headers=gh_hdrs, json=body, timeout=20)
+                if resp.status_code in (200, 201):
+                    return db
+                if resp.status_code in (409, 422):
+                    print(f"[DB] 併發衝突重試第 {attempt + 1} 次...")
+                    time.sleep(1.2)
+                    continue
+                resp.raise_for_status()
+            raise RuntimeError("寫入 tantan_db.json 連續衝突失敗")
+
+        def resolve_cid(ident):
+            if ident.startswith("UC") and len(ident) == 24:
+                return ident
+            try:
+                m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', requests.get(ident, headers=HEADERS, timeout=10).text)
+                if m:
+                    return m.group(1)
+            except Exception as e:
+                print(f"[Warn] resolve_cid failed for {ident}: {e}")
+            return None
+
+        def parse_dur(iso):
+            m = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", iso or "")
+            return (int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)) if m else 0
+
+        def fmt_dur(sec):
+            if not sec or sec <= 0:
+                return "未知"
+            m, s = divmod(sec, 60)
+            h, m = divmod(m, 60)
+            return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+        def extract_preview(desc):
+            if not desc:
+                return False, "（影片未提供簡介與章節）"
+            lines = [ln.strip() for ln in desc.splitlines() if ln.strip()]
+            pat = re.compile(r"^(?:(\d{1,2}:)?\d{1,2}:\d{2})\s*[-–—|｜]?\s*(.+)$")
+            chs = [ln for ln in lines if pat.match(ln)]
+            if len(chs) >= 3:
+                return True, "\n".join(chs[:18])
+            noise = ("http://", "https://", "訂閱", "按讚", "開啟小鈴鐺", "合作邀約", "免責聲明", "本頻道", "line", "ig", "fb", "臉書", "社群", "加入會員", "課程")
+            clean = [ln for ln in lines if len(ln) >= 6 and not any(k in ln.lower() for k in noise)]
+            txt = re.sub(r"https?://\S+", "", " ".join(clean) if clean else desc.replace("\n", " ")).strip()
+            return False, (txt[:180] + "…") if len(txt) > 180 else txt
+
+        def yt_details(vids):
+            if not vids or not yt_key:
+                return {}
+            out = {}
+            for i in range(0, len(vids), 50):
+                try:
+                    r = requests.get(
+                        "https://www.googleapis.com/youtube/v3/videos",
+                        params={"part": "snippet,contentDetails", "id": ",".join(vids[i:i + 50]), "key": yt_key},
+                        timeout=12,
+                    ).json()
+                    for it in r.get("items", []):
+                        vid, sn, cd = it["id"], it.get("snippet", {}), it.get("contentDetails", {})
+                        th = sn.get("thumbnails", {})
+                        out[vid] = {
+                            "channel_id": sn.get("channelId", ""),
+                            "channel": sn.get("channelTitle", ""),
+                            "title": sn.get("title", ""),
+                            "description": sn.get("description", ""),
+                            "thumbnail": th.get("maxres", {}).get("url") or th.get("high", {}).get("url") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                            "duration_sec": parse_dur(cd.get("duration", "")),
+                            "published_at": sn.get("publishedAt", ""),
+                        }
+                except Exception as e:
+                    print(f"[Warn] yt_details failed: {e}")
+            return out
+
+        def yt_subs(cids):
+            if not cids or not yt_key:
+                return {}
+            out, uniq = {}, list(set(cids))
+            for i in range(0, len(uniq), 50):
+                try:
+                    r = requests.get(
+                        "https://www.googleapis.com/youtube/v3/channels",
+                        params={"part": "statistics", "id": ",".join(uniq[i:i + 50]), "key": yt_key},
+                        timeout=12,
+                    ).json()
+                    for it in r.get("items", []):
+                        out[it["id"]] = int(it.get("statistics", {}).get("subscriberCount", 0) or 0)
+                except Exception as e:
+                    print(f"[Warn] yt_subs failed: {e}")
+            return out
+
+        def gemini_analyze(url, title, hint):
+            if not gemini_key:
+                return None
+            client = genai.Client(api_key=gemini_key)
+            prompt = f"""請以「專業台股與總經實戰交易員」的視角，直接解析這部 YouTube 影片《{title}》的實際內容。
+參考章節／大綱線索（供核對結構用）：
+{hint[:800]}
+
+請嚴格輸出 JSON（不要額外廢話）：
+{{
+  "one_liner": "一句話點破這支影片最核心的結論與交易價值（45字內）",
+  "core_arguments": [
+    "主要論述 1：拆解因果鏈與底層結構變化，必須保留講者提到的具體數據水位",
+    "主要論述 2：...",
+    "主要論述 3：..."
+  ],
+  "trading_details": {{
+    "targets_and_sectors": "影片中提及的具體台股/美股標的、ETF 或產業供應鏈與多空邏輯（無個股請註明）",
+    "strategy_and_mindset": "可落地的交易策略、進出場節奏、資金控管或風控心法",
+    "risks_and_counterpoints": "講者警示的風險、反面情境，或投資人容易忽略的盲點"
+  }}
+}}"""
+            try:
+                resp = client.models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=types.Content(parts=[types.Part(file_data=types.FileData(file_uri=url)), types.Part(text=prompt)]),
+                    config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2),
+                )
+                raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
+                parsed = json.loads(raw)
+                return parsed if ("one_liner" in parsed and "core_arguments" in parsed) else None
+            except Exception as e:
+                print(f"[Warn] Gemini failed {url}: {e}")
+                return None
+
+        def match_tw50(title):
+            for code, aliases in TW50.items():
+                if code in title or any(a in title for a in aliases):
+                    return code, aliases[0]
+            return None, None
+
+        def is_dup_ir(ni, ex_list):
+            s1 = re.sub(r"[^\u4e00-\u9fffa-z0-9]", "", unicodedata.normalize("NFKC", ni["title"]).lower())
+            ns = {s1[i:i + 2] for i in range(max(0, len(s1) - 1))}
+            for ex in ex_list:
+                if ex["url"] == ni["url"] or ex["title"] == ni["title"]:
+                    return True
+                if ex["code"] == ni["code"] and abs(int(ex["pub_ts"]) - int(ni["pub_ts"])) <= 3 * 86400:
+                    s2 = re.sub(r"[^\u4e00-\u9fffa-z0-9]", "", unicodedata.normalize("NFKC", ex["title"]).lower())
+                    es = {s2[i:i + 2] for i in range(max(0, len(s2) - 1))}
+                    if ns and es and len(ns & es) / min(len(ns), len(es)) >= 0.45:
+                        return True
+            return False
+
+        def fetch_ir():
+            now_tw = datetime.now(TZ_TW)
+            s3 = int((now_tw - timedelta(days=3)).timestamp())
+            end_ts = int(now_tw.timestamp())
+            c30 = int((now_tw - timedelta(days=30)).timestamp())
+            out = []
+            for cat in ("tw_stock", "headline"):
+                try:
+                    r = requests.get(
+                        f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}",
+                        params={"startAt": s3, "endAt": end_ts, "limit": 50},
+                        headers=HEADERS, timeout=8,
+                    )
+                    if r.status_code == 200:
+                        for it in r.json().get("items", {}).get("data", []):
+                            t, nid, pts = str(it.get("title", "")).strip(), it.get("newsId"), int(it.get("publishAt") or 0)
+                            if not nid or "法說" not in t or pts < s3:
+                                continue
+                            code, comp = match_tw50(t)
+                            if code:
+                                out.append({
+                                    "uid": f"cnyes_{nid}", "pub_ts": pts,
+                                    "pub_str": datetime.fromtimestamp(pts, TZ_TW).strftime("%Y/%m/%d %H:%M"),
+                                    "code": code, "company": comp, "title": t,
+                                    "url": f"https://news.cnyes.com/news/id/{nid}", "source": "鉅亨網",
+                                })
+                except Exception:
+                    pass
+            q = f"({' OR '.join(f'site:{d}' for d in ZH_DOMAINS)}) (法說會 OR 法說) after:{(now_tw - timedelta(days=3)).strftime('%Y-%m-%d')}"
+            try:
+                r = requests.get(f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=zh-TW&gl=TW", headers=HEADERS, timeout=8)
+                if r.status_code == 200:
+                    for item in ET.fromstring(r.content).findall(".//item")[:40]:
+                        t = re.sub(r"\s*-\s*[^-]+$", "", item.findtext("title", "")).strip()
+                        link = item.findtext("link", "").strip()
+                        if not t or not link or "法說" not in t:
+                            continue
+                        try:
+                            dt = parsedate_to_datetime(item.findtext("pubDate", ""))
+                            dt_tw = (dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt).astimezone(TZ_TW)
+                            pts = int(dt_tw.timestamp())
+                        except Exception:
+                            pts, dt_tw = end_ts, now_tw
+                        if pts < c30:
+                            continue
+                        code, comp = match_tw50(t)
+                        if code:
+                            out.append({
+                                "uid": f"rss_{abs(hash(link)) % 10**10}", "pub_ts": pts,
+                                "pub_str": dt_tw.strftime("%Y/%m/%d %H:%M"),
+                                "code": code, "company": comp, "title": t, "url": link,
+                                "source": item.findtext("source", "財經媒體").strip() or "財經媒體",
+                            })
+            except Exception:
+                pass
+            return out
+
+        # ── Step A: 每小時任務（追蹤清單 + 收藏補解析 + 30日法說會累積） ──
+        db_snap, _ = load_db()
+        ex_vids = {v["video_id"] for v in db_snap["tracked_feed"]}
+        cutoff, cands = datetime.now(timezone.utc) - timedelta(hours=72), []
+        resolved_tracked_cids = set()
+        for ch in TRACKED_CHANNELS:
+            cid = resolve_cid(ch["id"])
+            if not cid:
+                continue
+            resolved_tracked_cids.add(cid)
+            for e in feedparser.parse(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}").entries:
+                if "/shorts/" in getattr(e, "link", ""):
+                    continue
+                vid, pp = getattr(e, "yt_videoid", ""), getattr(e, "published_parsed", None)
+                if not vid or vid in ex_vids or not pp:
+                    continue
+                pub_utc = datetime(*pp[:6], tzinfo=timezone.utc)
+                if pub_utc < cutoff:
+                    continue
+                cands.append({
+                    "video_id": vid, "channel_id": cid, "channel": ch["name"], "category": ch["cat"],
+                    "title": e.title, "url": f"https://www.youtube.com/watch?v={vid}",
+                    "pub_utc": pub_utc, "rss_summary": getattr(e, "summary", ""),
+                })
+            time.sleep(0.25)
+
+        new_tr = []
+        if cands:
+            dmap = yt_details([x["video_id"] for x in cands])
+            for it in cands:
+                det = dmap.get(it["video_id"], {})
+                dur = det.get("duration_sec", 0)
+                if dur and dur < MIN_DUR:
+                    continue
+                has_ch, prev = extract_preview(det.get("description") or it["rss_summary"])
+                if dur and dur > MAX_AI_DUR:
+                    st_code, ai_obj = "too_long", None
+                else:
+                    ai_obj = gemini_analyze(it["url"], it["title"], prev)
+                    st_code = "ready" if ai_obj else "pending"
+                    time.sleep(2.5)
+                new_tr.append({
+                    "video_id": it["video_id"], "channel_id": it["channel_id"], "channel": it["channel"],
+                    "category": it["category"], "title": it["title"], "url": it["url"],
+                    "thumbnail": det.get("thumbnail") or f"https://i.ytimg.com/vi/{it['video_id']}/hqdefault.jpg",
+                    "duration_sec": dur, "duration_str": fmt_dur(dur),
+                    "published_tw": it["pub_utc"].astimezone(TZ_TW).strftime("%m/%d %H:%M"),
+                    "published_ts": int(it["pub_utc"].timestamp()), "has_chapters": has_ch,
+                    "preview_text": prev, "summary_status": st_code, "ai_analysis": ai_obj,
+                    "status": "unread", "saved_fav": False, "swiped_at": "",
+                })
+
+        retry_tr, fav_di = {}, {}
+        for v in [x for x in db_snap["tracked_feed"] if x.get("summary_status") == "pending" and x.get("status") != "passed"][:3]:
+            res = gemini_analyze(v["url"], v["title"], v.get("preview_text", ""))
+            if res:
+                retry_tr[v["video_id"]] = res
+            time.sleep(2.5)
+        for v in [x for x in db_snap["discovery_feed"] if x.get("status") == "bookmarked" and x.get("summary_status") == "pending"][:6]:
+            if int(v.get("duration_sec") or 0) > MAX_AI_DUR:
+                fav_di[v["video_id"]] = ("too_long", None)
+            else:
+                res = gemini_analyze(v["url"], v["title"], v.get("preview_text", ""))
+                if res:
+                    fav_di[v["video_id"]] = ("ready", res)
+                time.sleep(2.5)
+
+        recent_ir = fetch_ir()
+        c30_ts = int((datetime.now(TZ_TW) - timedelta(days=30)).timestamp())
+
+        def _merge_hourly(db):
+            ev = {v["video_id"] for v in db["tracked_feed"]}
+            for x in new_tr:
+                if x["video_id"] not in ev:
+                    db["tracked_feed"].append(x)
+                    ev.add(x["video_id"])
+            for v in db["tracked_feed"]:
+                if v["video_id"] in retry_tr:
+                    v["summary_status"], v["ai_analysis"] = "ready", retry_tr[v["video_id"]]
+            for v in db["discovery_feed"]:
+                if v["video_id"] in fav_di:
+                    v["summary_status"], obj = fav_di[v["video_id"]]
+                    if obj:
+                        v["ai_analysis"] = obj
+            kept = [r for r in db["ir_archive_30d"] if int(r.get("pub_ts") or 0) >= c30_ts]
+            for it in sorted(recent_ir, key=lambda x: x["pub_ts"], reverse=True):
+                if not is_dup_ir(it, kept):
+                    kept.append(it)
+            kept.sort(key=lambda x: int(x["pub_ts"]), reverse=True)
+            db["ir_archive_30d"] = kept[:200]
+
+        db_after = mutate_db(_merge_hourly, f"Hourly sync: +{len(new_tr)} tracked, +{len(fav_di)} favs")
+        print(f"[Hourly] 完成：新增追蹤 {len(new_tr)} 部、收藏解析 {len(fav_di)} 部、法說會檢查 {len(recent_ir)} 則")
+
+        # ── Step B: AI 探索池（40/30/30 防同溫層）＋ 5 日活躍 EMA 詞庫進化 ──
+        now_tw = datetime.now(TZ_TW)
+        if not yt_key or (os.getenv("FORCE_DISCOVERY") != "1" and now_tw.hour not in (7, 13, 20)):
+            return
+
+        new_evolved = []
+        if gemini_key and (os.getenv("FORCE_EVOLVE") == "1" or (now_tw.weekday() in (2, 6) and now_tw.hour >= 19)):
+            c3d = int((now_tw - timedelta(days=3)).timestamp())
+            c7d = int((now_tw - timedelta(days=7)).timestamp())
+            tr_t = [f"{v['title']} ({v.get('preview_text', '')[:50]})" for v in db_after["tracked_feed"] if int(v.get("published_ts") or 0) >= c3d][:20]
+            fv_t = [v["title"] for v in db_after["discovery_feed"] if v.get("status") == "bookmarked" and int(v.get("published_ts") or 0) >= c7d][:15]
+            if tr_t or fv_t:
+                try:
+                    r_kw = genai.Client(api_key=gemini_key).models.generate_content(
+                        model=GEMINI_MODEL,
+                        contents=(
+                            "你是台股與總經交易員的情報雷達。請從以下近期高手影片與收藏標題中，萃取 5 個"
+                            "『最新浮現、具體且適合拿去 YouTube 搜尋深度分析片』的繁體中文關鍵字組"
+                            "（每組 2~3 詞以空白隔開，避開存股新手詞與籠統字眼），嚴格回傳 JSON 陣列：\n"
+                            + "\n".join(tr_t + fv_t)
+                        ),
+                        config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3),
+                    )
+                    raw_kw = re.sub(r"^```json\s*|\s*```$", "", (r_kw.text or "").strip(), flags=re.S).strip()
+                    new_evolved = [str(x).strip() for x in json.loads(raw_kw)[:5] if str(x).strip()]
+                except Exception as e:
+                    print(f"[Warn] Keyword evolution failed: {e}")
+
+        today_str = now_tw.strftime("%Y-%m-%d")
+        swiped_days = {v.get("swiped_at", "")[:10] for v in (db_after["tracked_feed"] + db_after["discovery_feed"]) if v.get("swiped_at")}
+
+        def calc_kws(kw_list):
+            out = []
+            for r in kw_list:
+                row = dict(r)
+                w, ld = float(row.get("weight") or 5.0), row.get("last_decay_date", "")
+                if row.get("type") == "dynamic" and bool(row.get("active", True)):
+                    if any(d > ld for d in swiped_days) and ld != today_str:
+                        w, row["last_decay_date"] = round(w * EMA_DECAY, 2), today_str
+                    row["weight"] = min(EMA_CAP, max(0.0, w))
+                    if row["weight"] < EMA_PRUNE:
+                        continue
+                else:
+                    row["weight"] = w
+                out.append(row)
+            by_k = {r["keyword"]: r for r in out}
+            for nk in new_evolved:
+                if nk in by_k:
+                    by_k[nk]["weight"] = round(min(EMA_CAP, float(by_k[nk]["weight"]) + 3.0), 2)
+                else:
+                    it = {"keyword": nk, "type": "dynamic", "axis": "動態趨勢", "weight": 5.0, "likes": 0, "passes": 0, "last_decay_date": today_str, "active": True}
+                    out.append(it)
+                    by_k[nk] = it
+            ev = [r for r in out if r.get("type") == "evergreen"]
+            dy = sorted([r for r in out if r.get("type") == "dynamic"], key=lambda x: float(x["weight"]), reverse=True)[:MAX_DYN_KW]
+            return ev + dy
+
+        akws = calc_kws(db_after["keywords"])
+        ev_k = [r for r in akws if r.get("type") == "evergreen" and bool(r.get("active", True))]
+        dy_k = sorted([r for r in akws if r.get("type") == "dynamic" and bool(r.get("active", True))], key=lambda x: float(x["weight"]), reverse=True)
+        picks = [(r["keyword"], f"EMA熱門詞 #{r['keyword'].split()[0]}") for r in dy_k[:4]]
+        for ax in ("總經資金", "盤勢籌碼", "策略心法"):
+            pl = [r for r in ev_k if r.get("axis") == ax]
+            if pl:
+                picks.append((random.choice(pl)["keyword"], f"核心框架 #{ax}"))
+        rest = dy_k[4:]
+        random.shuffle(rest)
+        picks += [(r["keyword"], f"跨界探索 #{r['keyword'].split()[0]}") for r in rest[:3]]
+
+        blk_cids = {b["channel_id"] for b in db_after["blacklist"] if bool(b.get("is_blocked"))}
+        seen = {v["video_id"] for v in db_after["tracked_feed"]} | {v["video_id"] for v in db_after["discovery_feed"]}
+        pub_after = (datetime.now(timezone.utc) - timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        hits = []
+        for kw, tag in picks:
+            try:
+                rr = requests.get(
+                    "https://www.googleapis.com/youtube/v3/search",
+                    params={
+                        "part": "snippet", "q": kw, "type": "video", "order": "relevance",
+                        "relevanceLanguage": "zh-Hant", "publishedAfter": pub_after,
+                        "maxResults": 8, "key": yt_key,
+                    },
+                    timeout=12,
+                ).json()
+                for it in rr.get("items", []):
+                    vid, cid = it.get("id", {}).get("videoId"), it.get("snippet", {}).get("channelId")
+                    if vid and vid not in seen and cid not in resolved_tracked_cids and cid not in blk_cids:
+                        hits.append({"video_id": vid, "channel_id": cid, "source_tag": tag, "source_keyword": kw})
+            except Exception as e:
+                print(f"[Warn] YT search failed for {kw}: {e}")
+            time.sleep(0.2)
+
+        uniq = list({h["video_id"]: h for h in hits}.values())
+        vd, sm = yt_details([h["video_id"] for h in uniq]), yt_subs([h["channel_id"] for h in uniq])
+        kw_cnt, ch_used, new_di = {}, set(), []
+        for h in uniq:
+            vid, cid, det = h["video_id"], h["channel_id"], vd.get(h["video_id"])
+            if not det or det["duration_sec"] < MIN_DUR or sm.get(cid, 0) < MIN_SUBS:
+                continue
+            if cid in ch_used or kw_cnt.get(h["source_keyword"], 0) >= 2:
+                continue
+            has_ch, prev = extract_preview(det["description"])
+            try:
+                pub_dt = datetime.fromisoformat(det["published_at"].replace("Z", "+00:00"))
+            except Exception:
+                pub_dt = datetime.now(timezone.utc)
+            ch_used.add(cid)
+            kw_cnt[h["source_keyword"]] = kw_cnt.get(h["source_keyword"], 0) + 1
+            new_di.append({
+                "video_id": vid, "channel_id": cid, "channel": det["channel"],
+                "source_tag": h["source_tag"], "source_keyword": h["source_keyword"],
+                "title": det["title"], "url": f"https://www.youtube.com/watch?v={vid}",
+                "thumbnail": det["thumbnail"], "duration_sec": det["duration_sec"],
+                "duration_str": fmt_dur(det["duration_sec"]),
+                "published_tw": pub_dt.astimezone(TZ_TW).strftime("%m/%d %H:%M"),
+                "published_ts": int(pub_dt.timestamp()), "has_chapters": has_ch,
+                "preview_text": prev,
+                "summary_status": "too_long" if det["duration_sec"] > MAX_AI_DUR else "none",
+                "ai_analysis": None, "status": "unread", "swiped_at": "",
+            })
+
+        def _merge_disc(db):
+            db["keywords"] = calc_kws(db["keywords"])
+            ev = {v["video_id"] for v in db["discovery_feed"]} | {v["video_id"] for v in db["tracked_feed"]}
+            for x in new_di:
+                if x["video_id"] not in ev:
+                    db["discovery_feed"].append(x)
+                    ev.add(x["video_id"])
+
+        mutate_db(_merge_disc, f"Discovery sync: +{len(new_di)} videos")
+        print(f"[Discovery] 完成：新增探索影片 {len(new_di)} 部，詞庫數 {len(akws)}")
+
+    _run_background_worker()
+    sys.exit(0)
+
+import os, io, csv, json, time, re, math, base64, html as html_lib, unicodedata
+try:
+    from google import genai as _genai
+    from google.genai import types as _genai_types
+except ImportError:
+    _genai = None
+    _genai_types = None
 import urllib.parse
 import urllib3
 import xml.etree.ElementTree as ET
@@ -298,6 +860,23 @@ html,body,[data-testid="stAppViewContainer"]{font-size:16px}
 .snap-val{font-size:1.7rem}
 .snap-chg{font-size:1rem}
 .st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe{width:100%!important}
+/* 探探專屬隔離樣式（僅作用於 tantan_card 與其專屬按鈕） */
+.tt-shell{max-width:780px;margin:0 auto;background:#1b1526;border:1px solid #3c3057;border-radius:18px;overflow:hidden;box-shadow:0 14px 36px rgba(0,0,0,.45)}
+.tt-thumb-wrap{position:relative;width:100%;aspect-ratio:16/9;background:#000;overflow:hidden}
+.tt-thumb-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+.tt-dur{position:absolute;right:12px;bottom:10px;background:rgba(11,11,14,.88);color:#fff;padding:3px 9px;border-radius:7px;font-weight:800;font-size:.86rem;border:1px solid rgba(255,255,255,.2)}
+.tt-body{padding:16px 20px}
+.tt-title{font-size:1.25rem;font-weight:900;color:#fff;line-height:1.45;margin:6px 0 8px}
+.tt-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.9rem;color:#cbd5e1;margin-bottom:10px}
+.tt-preview{background:#120e1a;border:1px solid #312645;border-radius:12px;padding:12px 15px;font-size:.96rem;line-height:1.68;color:#e2dff0;white-space:pre-line;max-height:240px;overflow-y:auto}
+.tt-section{background:#120e1a;border:1px solid #3d3354;border-radius:12px;padding:14px 16px;margin-top:10px;line-height:1.72;font-size:1rem;color:#f1f5f9}
+.tt-section h4{margin:0 0 6px;color:#FFC83D;font-size:1.05rem;font-weight:800}
+.tt-one-liner{background:linear-gradient(90deg,rgba(255,200,61,.16),rgba(255,77,90,.12));border-left:4px solid #FFC83D;border-radius:10px;padding:12px 15px;font-size:1.08rem;font-weight:800;color:#fff;margin-top:10px;line-height:1.55}
+.st-key-tt_btn_pass button{background:#241e33!important;color:#cbd5e1!important;border:1.5px solid #4c3e6b!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
+.st-key-tt_btn_pass button:hover{border-color:#22c55e!important;color:#86efac!important}
+.st-key-tt_btn_like button{background:linear-gradient(135deg,#dc2626,#ff4d5a)!important;color:#fff!important;border:none!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
+.st-key-tt_btn_like button:hover{filter:brightness(1.12)}
+.st-key-tt_btn_fav button{background:linear-gradient(135deg,#d97706,#FFC83D)!important;color:#15111c!important;border:none!important;border-radius:12px!important;font-weight:900!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
 </style>""", unsafe_allow_html=True)
 
 # ───────────────────────── 基礎資料與交易日曆模組 ─────────────────────────
@@ -1808,6 +2387,13 @@ def fetch_tw50_ir_30d():
         for fut in futs:
             raw_items.extend(fut.result())
 
+    # 若已連線至 GitHub data 分支，合併背景累積的 30 日法說會存檔
+    gh_tok, gh_repo = _gh_cfg()
+    if gh_tok and gh_repo:
+        db_ir, _ = _gh_fetch_db(gh_tok, gh_repo)
+        if db_ir:
+            raw_items.extend(db_ir.get("ir_archive_30d", []))
+
     # 嚴格剔除超過 30 天者，依最新發布時間由上往下排，再執行同公司 3 日內事件去重
     raw_items = [x for x in raw_items if int(x.get("pub_ts") or 0) >= cutoff_ts]
     raw_items.sort(key=lambda x: int(x["pub_ts"]), reverse=True)
@@ -2692,15 +3278,701 @@ def fx_page():
             )
         st.markdown(f'<div class="snap-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
 
-# ───────────────────────── 頁面四：探探（預留區塊，待確認其他頁面後接入） ─────────────────────────
-def tantan_page():
-    with st.container(key="tantan_card"):
+# ───────────────────────── 頁面四：探探（GitHub `data` 分支雲端同步與全網頁管理） ─────────────────────────
+GH_DATA_BRANCH = "data"
+GH_DB_PATH = "tantan_db.json"
+
+
+def _get_secret(key, default=""):
+    try:
+        val = st.secrets.get(key, default)
+        return str(val).strip() if val is not None else default
+    except Exception:
+        return default
+
+
+def _gh_cfg():
+    token = _get_secret("GITHUB_TOKEN", "")
+    repo = _get_secret("GITHUB_REPO", "big000/-")
+    if not token or not repo:
+        return None, None
+    return token, repo
+
+
+def _gh_fetch_db(token: str, repo: str):
+    url = f"https://api.github.com/repos/{repo}/contents/{GH_DB_PATH}"
+    hdrs = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    try:
+        r = requests.get(url, headers=hdrs, params={"ref": GH_DATA_BRANCH}, timeout=12)
+        if r.status_code != 200:
+            return None, None
+        payload = r.json()
+        raw = base64.b64decode(payload["content"]).decode("utf-8")
+        return json.loads(raw), payload["sha"]
+    except Exception:
+        return None, None
+
+
+def _gh_mutate_db(mutator_fn, commit_msg: str) -> bool:
+    token, repo = _gh_cfg()
+    if not token:
+        return False
+    url = f"https://api.github.com/repos/{repo}/contents/{GH_DB_PATH}"
+    hdrs = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    for _ in range(3):
+        db, sha = _gh_fetch_db(token, repo)
+        if db is None:
+            return False
+        mutator_fn(db)
+        db["updated_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
+        encoded = base64.b64encode(json.dumps(db, ensure_ascii=False, indent=2).encode("utf-8")).decode("ascii")
+        try:
+            resp = requests.put(
+                url,
+                headers=hdrs,
+                json={"message": commit_msg, "content": encoded, "branch": GH_DATA_BRANCH, "sha": sha},
+                timeout=15,
+            )
+            if resp.status_code in (200, 201):
+                return True
+            if resp.status_code in (409, 422):
+                time.sleep(0.8)
+                continue
+        except Exception:
+            break
+        break
+    return False
+
+
+def _esc(val) -> str:
+    return html_lib.escape(str(val or ""), quote=True)
+
+
+def _build_long_video_prompt(v: dict) -> str:
+    ch_hint = f"\n【原片章節參考】\n{v.get('preview_text', '')}\n" if bool(v.get("has_chapters")) else ""
+    return f"""請以「台股與總經實戰交易員」的視角，讀取以下這部長影片的實際內容並做深度濃縮：
+
+- 頻道：{v.get('channel', '')}
+- 標題：{v.get('title', '')}
+- 片長：{v.get('duration_str', '')}
+- 連結：{v.get('url', '')}
+{ch_hint}
+【嚴格輸出要求】
+1. 嚴格依據影片實際內容整理，切勿看標題腦補。
+2. **一句話核心結論**：45 字內點破整支影片最有價值的交易觀點。
+3. **主要論述與因果邏輯**：條列 3～5 個重點，保留講者提到的具體數據水位（匯率、殖利率、均線、法人籌碼或營收數字）。
+4. **交易延伸細節**：
+   - 提及的台美股標的、ETF 或產業供應鏈與多空邏輯
+   - 可落地的交易策略、進出場節奏、倉位或風控心法
+   - 講者提醒的反面情境與潛在風險"""
+
+
+def _render_long_video_copy_bar(v: dict):
+    prompt_json = json.dumps(_build_long_video_prompt(v))
+    gemini_url = json.dumps("https://gemini.google.com/app")
+    nb_url = json.dumps("https://notebooklm.google.com/")
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{{margin:0;background:transparent;font-family:-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#fff}}
+.bar{{background:linear-gradient(90deg,rgba(255,200,61,.16),rgba(139,92,246,.2));border:1.5px solid rgba(255,200,61,.65);border-radius:12px;padding:12px 15px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}}
+.ttl{{font-weight:800;color:#FFC83D;font-size:.96rem}}
+.ttl small{{display:block;color:#e2dff0;font-weight:600;font-size:.82rem;margin-top:3px}}
+.btns{{display:flex;gap:8px;flex-wrap:wrap}}
+.b{{border:none;border-radius:9px;padding:8px 14px;font-weight:800;font-size:.9rem;color:#fff;cursor:pointer;font-family:inherit}}
+.b-gem{{background:linear-gradient(135deg,#3b82f6,#8b5cf6)}}
+.b-nb{{background:linear-gradient(135deg,#0ea5e9,#0284c7)}}
+.b-cp{{background:#2a2436;color:#FFC83D;border:1px solid #FFC83D}}
+#t{{font-size:.85rem;color:#34d399;font-weight:800;display:none;width:100%}}
+</style></head><body>
+<div class="bar">
+  <div class="ttl">🎙️ 長影片（&gt;60 分鐘）自動改用制式提示詞模式<small>點擊按鈕將自動複製專屬交易員提示詞與網址，進入頁面按 Ctrl+V 即可提問</small></div>
+  <div class="btns">
+    <button class="b b-gem" onclick="go('gem')">✨ 複製並開啟 Gemini</button>
+    <button class="b b-nb" onclick="go('nb')">📓 開啟 NotebookLM</button>
+    <button class="b b-cp" onclick="go('cp')">📋 僅複製提示詞</button>
+  </div>
+  <div id="t"></div>
+</div>
+<script>
+const P={prompt_json};
+function cp(txt){{const ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{{document.execCommand('copy');}}catch(e){{}}document.body.removeChild(ta);if(navigator.clipboard)navigator.clipboard.writeText(txt).catch(()=>{{}});}}
+function go(m){{cp(P);const t=document.getElementById('t');t.style.display='block';
+if(m==='cp'){{t.innerText='✅ 已複製專屬交易員拆解提示詞！';return;}}
+t.innerText='✅ 已複製提示詞並開啟視窗，進入後直接按 Ctrl+V 送出！';
+window.open(m==='gem'?{gemini_url}:{nb_url},'_blank','noopener,noreferrer');}}
+</script></body></html>"""
+    components.html(html, height=118, scrolling=False)
+
+
+def _sync_swipe_to_db(pool: str, video_id: str, new_status: str, summary_status: str = None, saved_fav: bool = None, src_keyword: str = "", channel_id: str = "", channel_name: str = ""):
+    now_str = "" if new_status == "unread" else datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+
+    def _mutate(db: dict):
+        feed_key = "tracked_feed" if pool == "tracked" else "discovery_feed"
+        for v in db.get(feed_key, []):
+            if v.get("video_id") == video_id:
+                v["status"] = new_status
+                v["swiped_at"] = now_str
+                if summary_status is not None:
+                    v["summary_status"] = summary_status
+                if saved_fav is not None:
+                    v["saved_fav"] = saved_fav
+                break
+
+        if pool == "discovery":
+            if src_keyword and new_status in ("bookmarked", "passed"):
+                for kr in db.get("keywords", []):
+                    if kr.get("keyword") == src_keyword:
+                        w = float(kr.get("weight") or 5.0)
+                        if new_status == "bookmarked":
+                            kr["weight"] = round(min(20.0, w + 6.0), 2)
+                            kr["likes"] = int(kr.get("likes") or 0) + 1
+                        else:
+                            kr["weight"] = round(max(0.0, w - 3.0), 2)
+                            kr["passes"] = int(kr.get("passes") or 0) + 1
+                        break
+            if new_status == "passed" and channel_id:
+                bl = db.setdefault("blacklist", [])
+                hit = next((b for b in bl if b.get("channel_id") == channel_id), None)
+                if hit:
+                    hit["pass_count"] = int(hit.get("pass_count") or 0) + 1
+                    hit["is_blocked"] = hit["pass_count"] >= 3
+                    hit["updated_at"] = now_str
+                else:
+                    bl.append({
+                        "channel_id": channel_id, "channel_name": channel_name,
+                        "pass_count": 1, "is_blocked": False, "updated_at": now_str,
+                    })
+
+    _gh_mutate_db(_mutate, f"Swipe {pool}:{video_id} -> {new_status}")
+
+
+def _save_keywords_to_db(df_edited: pd.DataFrame) -> bool:
+    today_str = datetime.now(TZ).strftime("%Y-%m-%d")
+    cleaned = []
+    for _, r in df_edited.iterrows():
+        kw = str(r.get("keyword") or "").strip()
+        if not kw or kw.lower() == "nan":
+            continue
+        ktype = str(r.get("type") or "dynamic").strip()
+        if ktype not in ("evergreen", "dynamic"):
+            ktype = "dynamic"
+        axis = str(r.get("axis") or ("動態趨勢" if ktype == "dynamic" else "總經資金")).strip()
+        try:
+            w = round(min(20.0, max(0.0, float(r.get("weight")))), 2)
+        except Exception:
+            w = 5.0
+        cleaned.append({
+            "keyword": kw, "type": ktype, "axis": axis, "weight": w,
+            "likes": int(r.get("likes") or 0) if pd.notna(r.get("likes")) else 0,
+            "passes": int(r.get("passes") or 0) if pd.notna(r.get("passes")) else 0,
+            "last_decay_date": str(r.get("last_decay_date") or today_str).strip() or today_str,
+            "active": bool(r.get("active", True)),
+        })
+
+    def _mutate(db: dict):
+        db["keywords"] = cleaned
+
+    ok = _gh_mutate_db(_mutate, "Update keywords from web UI")
+    if ok:
+        st.session_state["tt_keywords"] = cleaned
+    return ok
+
+
+def _set_channel_block_in_db(channel_id: str, channel_name: str, is_blocked: bool, pass_count: int) -> bool:
+    now_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+
+    def _mutate(db: dict):
+        bl = db.setdefault("blacklist", [])
+        hit = next((b for b in bl if b.get("channel_id") == channel_id), None)
+        if hit:
+            hit["pass_count"] = pass_count
+            hit["is_blocked"] = is_blocked
+            hit["updated_at"] = now_str
+        else:
+            bl.append({
+                "channel_id": channel_id, "channel_name": channel_name,
+                "pass_count": pass_count, "is_blocked": is_blocked, "updated_at": now_str,
+            })
+
+    ok = _gh_mutate_db(_mutate, f"Set blacklist {channel_id} -> {is_blocked}")
+    if ok:
+        bl_local = st.session_state.setdefault("tt_blacklist", [])
+        hit = next((b for b in bl_local if b.get("channel_id") == channel_id), None)
+        if hit:
+            hit["pass_count"], hit["is_blocked"], hit["updated_at"] = pass_count, is_blocked, now_str
+        else:
+            bl_local.append({
+                "channel_id": channel_id, "channel_name": channel_name,
+                "pass_count": pass_count, "is_blocked": is_blocked, "updated_at": now_str,
+            })
+    return ok
+
+
+def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
+    if _genai is None or _genai_types is None:
+        st.error("尚未安裝 `google-genai` 套件，請先在 `requirements.txt` 加上 `google-genai` 後重新部署。")
+        return None
+    api_key = _get_secret("GEMINI_API_KEY", "")
+    if not api_key:
+        st.error("請先在 Streamlit Secrets 設定 `GEMINI_API_KEY`。")
+        return None
+    client = _genai.Client(api_key=api_key)
+    prompt = f"""請以「專業台股與總經實戰交易員」的視角，直接解析這部 YouTube 影片《{v['title']}》的實際內容。
+參考大綱：{v.get('preview_text', '')[:600]}
+請嚴格輸出 JSON：
+{{
+  "one_liner": "一句話點破核心結論與交易價值（45字內）",
+  "core_arguments": ["主要論述 1（含具體數據水位）", "主要論述 2", "主要論述 3"],
+  "trading_details": {{
+    "targets_and_sectors": "提及的台美股標的/產業與多空邏輯",
+    "strategy_and_mindset": "可落地的交易策略、倉位或風控心法",
+    "risks_and_counterpoints": "反面情境與潛在風險"
+  }}
+}}"""
+    try:
+        resp = client.models.generate_content(
+            model=_get_secret("GEMINI_MODEL", "gemini-2.5-flash"),
+            contents=_genai_types.Content(
+                parts=[
+                    _genai_types.Part(file_data=_genai_types.FileData(file_uri=v["url"])),
+                    _genai_types.Part(text=prompt),
+                ]
+            ),
+            config=_genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2),
+        )
+        raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
+        parsed = json.loads(raw)
+
+        def _mutate(db: dict):
+            key = "tracked_feed" if pool == "tracked" else "discovery_feed"
+            for item in db.get(key, []):
+                if item.get("video_id") == v["video_id"]:
+                    item["summary_status"] = "ready"
+                    item["ai_analysis"] = parsed
+                    break
+
+        _gh_mutate_db(_mutate, f"Instant AI summary {v['video_id']}")
+        return parsed
+    except Exception as e:
+        st.error(f"即時解析失敗：{e}")
+        return None
+
+
+def _render_analysis_blocks(v: dict, pool: str, key_suffix: str):
+    if v.get("summary_status") == "too_long":
+        _render_long_video_copy_bar(v)
+        return
+
+    parsed = v.get("ai_analysis")
+    if isinstance(parsed, str) and parsed:
+        try:
+            parsed = json.loads(parsed)
+        except Exception:
+            parsed = None
+
+    if not parsed:
+        st.info("⏳ 此影片尚未完成背景濃縮（等待整點排程自動補齊，或點擊下方立即解析）。")
+        if st.button("⚡ 不等整點，立即解析", key=f"inst_{key_suffix}", use_container_width=True):
+            with st.spinner("正在呼叫 Gemini 深度拆解影片論述…"):
+                res = _analyze_now_in_app(v, pool)
+                if res:
+                    v["summary_status"], v["ai_analysis"] = "ready", res
+                    st.rerun(scope="fragment")
+        return
+
+    st.markdown(f'<div class="tt-one-liner">💡 {_esc(parsed.get("one_liner", ""))}</div>', unsafe_allow_html=True)
+    args = parsed.get("core_arguments", [])
+    if args:
+        li_html = "".join(f"<li>{_esc(a)}</li>" for a in args)
         st.markdown(
-            "<div class='fl-h'>🔥 探探"
-            "<small>財經 YT 智慧篩選與濃縮（待接入）</small></div>",
+            f'<div class="tt-section"><h4>📌 主要論述與因果邏輯</h4>'
+            f'<ul style="margin:0;padding-left:1.2rem">{li_html}</ul></div>',
             unsafe_allow_html=True,
         )
-        st.info("此分頁已預留給「財經探探」功能。待大盤法說會與匯率美股快照驗收完成後，直接填入探探模組即可上線。")
+
+    td = parsed.get("trading_details", {})
+    if td:
+        st.markdown(
+            f'<div class="tt-section"><h4>🎯 交易延伸細節</h4>'
+            f'<div><b>• 標的與產業鏈：</b>{_esc(td.get("targets_and_sectors", "—"))}</div>'
+            f'<div style="margin-top:6px"><b>• 交易策略與心法：</b>{_esc(td.get("strategy_and_mindset", "—"))}</div>'
+            f'<div style="margin-top:6px"><b>• 風險與反面情境：</b>{_esc(td.get("risks_and_counterpoints", "—"))}</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+    with st.expander("▶ 頁內直接觀看原片", expanded=False):
+        st.video(v["url"])
+
+
+def _load_tantan_state(force_reload: bool = False):
+    if not force_reload and "tt_tracked" in st.session_state:
+        return True
+    token, repo = _gh_cfg()
+    if not token:
+        return False
+    db, _ = _gh_fetch_db(token, repo)
+    if not db:
+        return False
+    tr = sorted(db.get("tracked_feed", []), key=lambda x: int(x.get("published_ts") or 0), reverse=True)
+    di = sorted(db.get("discovery_feed", []), key=lambda x: int(x.get("published_ts") or 0), reverse=True)
+    st.session_state["tt_tracked"] = tr
+    st.session_state["tt_discovery"] = di
+    st.session_state["tt_keywords"] = db.get("keywords", [])
+    st.session_state["tt_blacklist"] = db.get("blacklist", [])
+    st.session_state["tt_ir_count"] = len(db.get("ir_archive_30d", []))
+    st.session_state["tt_updated_at"] = db.get("updated_at", "")
+    st.session_state.setdefault("tt_expanded_vid", None)
+    return True
+
+
+def _render_admin_tab(tr_all: list, di_all: list):
+    kw_rows = st.session_state.get("tt_keywords", [])
+    bl_rows = st.session_state.get("tt_blacklist", [])
+
+    dyn_cnt = sum(1 for r in kw_rows if r.get("type") == "dynamic" and bool(r.get("active", True)))
+    blk_rows = [r for r in bl_rows if bool(r.get("is_blocked"))]
+    watch_rows = [r for r in bl_rows if not bool(r.get("is_blocked")) and int(r.get("pass_count") or 0) > 0]
+
+    m = st.columns(5)
+    m[0].metric("追蹤池總片數", f"{len(tr_all)} 部", f"待滑 {sum(1 for v in tr_all if v.get('status', 'unread') == 'unread')} 部", delta_color="off")
+    m[1].metric("探索池總片數", f"{len(di_all)} 部", f"待滑 {sum(1 for v in di_all if v.get('status', 'unread') == 'unread')} 部", delta_color="off")
+    m[2].metric("活躍動態詞", f"{dyn_cnt} / 15", "5日EMA自動淘汰", delta_color="off")
+    m[3].metric("已封鎖頻道", f"{len(blk_rows)} 個", f"觀察中 {len(watch_rows)} 個", delta_color="off")
+    upd_tail = st.session_state.get("tt_updated_at", "")[-8:] or "尚未同步"
+    m[4].metric("雲端法說存檔", f"{st.session_state.get('tt_ir_count', 0)} 則", f"更新於 {upd_tail}", delta_color="off")
+
+    st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+
+    with st.expander("🧠 5 日 EMA 關鍵字詞庫（直接在網頁增刪與調分）", expanded=True):
+        st.caption("常駐詞 (`evergreen`) 永不淘汰；動態詞 (`dynamic`) 權重上限 20、跌破 1.2 自動淘汰。編輯後按下方「💾 儲存詞庫變更」。")
+        if kw_rows:
+            df_kw = pd.DataFrame(kw_rows)
+            df_kw["weight"] = pd.to_numeric(df_kw["weight"], errors="coerce").fillna(5.0)
+            df_kw["likes"] = pd.to_numeric(df_kw["likes"], errors="coerce").fillna(0).astype(int)
+            df_kw["passes"] = pd.to_numeric(df_kw["passes"], errors="coerce").fillna(0).astype(int)
+            df_kw["active"] = df_kw["active"].astype(bool)
+        else:
+            df_kw = pd.DataFrame({
+                "keyword": pd.Series(dtype="str"), "type": pd.Series(dtype="str"),
+                "axis": pd.Series(dtype="str"), "weight": pd.Series(dtype="float"),
+                "likes": pd.Series(dtype="int"), "passes": pd.Series(dtype="int"),
+                "last_decay_date": pd.Series(dtype="str"), "active": pd.Series(dtype="bool"),
+            })
+
+        edited_df = st.data_editor(
+            df_kw, num_rows="dynamic", use_container_width=True, hide_index=True, key="tt_kw_editor",
+            column_config={
+                "keyword": st.column_config.TextColumn("關鍵字組", required=True),
+                "type": st.column_config.SelectboxColumn("類型", options=["evergreen", "dynamic"], default="dynamic"),
+                "axis": st.column_config.SelectboxColumn("軸線", options=["總經資金", "盤勢籌碼", "策略心法", "動態趨勢"], default="動態趨勢"),
+                "weight": st.column_config.NumberColumn("EMA權重", min_value=0.0, max_value=20.0, step=0.5, format="%.2f", default=5.0),
+                "likes": st.column_config.NumberColumn("右滑", disabled=True),
+                "passes": st.column_config.NumberColumn("左滑", disabled=True),
+                "last_decay_date": st.column_config.TextColumn("上次衰減日", disabled=True),
+                "active": st.column_config.CheckboxColumn("啟用", default=True),
+            },
+        )
+        if st.button("💾 儲存詞庫變更", key="tt_save_kw_btn", type="primary"):
+            if _save_keywords_to_db(edited_df):
+                st.success("✅ 詞庫已寫入雲端！")
+                st.rerun(scope="fragment")
+            else:
+                st.error("儲存失敗，請確認 GITHUB_TOKEN 具備 Contents Read and write 權限。")
+
+    with st.expander(f"🚫 頻道黑名單與觀察名單（已封鎖 {len(blk_rows)}｜觀察中 {len(watch_rows)}）", expanded=True):
+        if blk_rows:
+            st.markdown("**🚫 已封鎖頻道（不再出現在 AI 探索）**")
+            for i, br in enumerate(blk_rows):
+                c1, c2, c3 = st.columns([4, 2, 1.8], vertical_alignment="center")
+                c1.markdown(f"**{br.get('channel_name', '未命名頻道')}** `{br.get('channel_id', '')}`")
+                c2.caption(f"左滑 {br.get('pass_count', 3)} 次｜{br.get('updated_at', '')}")
+                if c3.button("🔓 解除封鎖", key=f"unblk_{br.get('channel_id')}_{i}", use_container_width=True):
+                    if _set_channel_block_in_db(br["channel_id"], br.get("channel_name", ""), False, 0):
+                        st.rerun(scope="fragment")
+        else:
+            st.info("目前沒有被封鎖的頻道。")
+
+        if watch_rows:
+            st.divider()
+            st.markdown("**👀 觀察名單（左滑達 3 次自動封鎖）**")
+            for i, wr in enumerate(watch_rows):
+                c1, c2, c3, c4 = st.columns([3.5, 1.8, 1.5, 1.5], vertical_alignment="center")
+                c1.markdown(f"**{wr.get('channel_name', '')}**")
+                c2.caption(f"左滑 {wr.get('pass_count', 1)} / 3 次")
+                if c3.button("🚫 直接封鎖", key=f"forceblk_{wr.get('channel_id')}_{i}", use_container_width=True):
+                    if _set_channel_block_in_db(wr["channel_id"], wr.get("channel_name", ""), True, 3):
+                        st.rerun(scope="fragment")
+                if c4.button("♻️ 歸零", key=f"rstblk_{wr.get('channel_id')}_{i}", use_container_width=True):
+                    if _set_channel_block_in_db(wr["channel_id"], wr.get("channel_name", ""), False, 0):
+                        st.rerun(scope="fragment")
+
+        blocked_ids = {r.get("channel_id") for r in blk_rows}
+        disc_channels = {
+            f"{v.get('channel', '')} ({v.get('channel_id', '')})": (v.get("channel_id", ""), v.get("channel", ""))
+            for v in di_all if v.get("channel_id") and v.get("channel_id") not in blocked_ids
+        }
+        if disc_channels:
+            st.divider()
+            mc1, mc2 = st.columns([4, 1.5], vertical_alignment="bottom")
+            pick_ch = mc1.selectbox("手動封鎖探索池中的頻道", list(disc_channels.keys()), key="tt_manual_blk_sel")
+            if mc2.button("🚫 立即封鎖", key="tt_manual_blk_btn", use_container_width=True):
+                cid, cname = disc_channels[pick_ch]
+                if _set_channel_block_in_db(cid, cname, True, 3):
+                    st.rerun(scope="fragment")
+
+    passed_items = (
+        [dict(v, _pool="tracked") for v in tr_all if v.get("status") == "passed"]
+        + [dict(v, _pool="discovery") for v in di_all if v.get("status") == "passed"]
+    )
+    passed_items.sort(key=lambda x: x.get("swiped_at", ""), reverse=True)
+    with st.expander(f"↩️ 誤滑救回區（顯示最近左滑的 {min(20, len(passed_items))} 部影片）", expanded=False):
+        if not passed_items:
+            st.info("目前沒有左滑跳過的影片。")
+        else:
+            for idx, v in enumerate(passed_items[:20]):
+                pool_lbl = "📌追蹤" if v["_pool"] == "tracked" else "🧭探索"
+                c1, c2 = st.columns([5.5, 1.5], vertical_alignment="center")
+                c1.markdown(f"`{pool_lbl}` **{v.get('channel', '')}**｜{v.get('title', '')} *(滑動於 {v.get('swiped_at', '')})*")
+                if c2.button("↩️ 救回待滑", key=f"restore_{v['_pool']}_{v['video_id']}_{idx}", use_container_width=True):
+                    target_list = tr_all if v["_pool"] == "tracked" else di_all
+                    for item in target_list:
+                        if item.get("video_id") == v["video_id"]:
+                            item["status"], item["swiped_at"] = "unread", ""
+                            break
+                    _sync_swipe_to_db(v["_pool"], v["video_id"], "unread")
+                    st.rerun(scope="fragment")
+
+
+@st.fragment
+def _tantan_fragment():
+    top_l, top_r = st.columns([5, 1.5], vertical_alignment="center")
+    top_l.markdown(
+        "<div class='fl-h'>🔥 財經探探<small>追蹤高手預先濃縮秒展開 ｜ 5 日活躍 EMA 防同溫層探索 ｜ 超過 60 分鐘自動改用提示詞</small></div>",
+        unsafe_allow_html=True,
+    )
+    if top_r.button("🔄 同步最新片單", key="tt_reload_btn", use_container_width=True):
+        _load_tantan_state(force_reload=True)
+        st.session_state["tt_expanded_vid"] = None
+        st.rerun(scope="fragment")
+
+    if not _load_tantan_state(force_reload=False):
+        st.warning(
+            "尚未連線至 `data` 分支資料庫。請確認：\n"
+            "1. Streamlit Secrets 已設定 `GITHUB_REPO = \"big000/-\"`、`GITHUB_TOKEN` 與 `GEMINI_API_KEY`。\n"
+            "2. 已新增 `.github/workflows/yt_auto.yml` 並至 GitHub Actions 手動觸發一次 **Auto YT Tantan & 0050 IR**。"
+        )
+        return
+
+    tr_all = st.session_state["tt_tracked"]
+    di_all = st.session_state["tt_discovery"]
+    tr_queue = [v for v in tr_all if v.get("status", "unread") == "unread"]
+    di_queue = [v for v in di_all if v.get("status", "unread") == "unread"]
+    fav_list = (
+        [dict(v, _pool="discovery") for v in di_all if v.get("status") == "bookmarked"]
+        + [dict(v, _pool="tracked") for v in tr_all if bool(v.get("saved_fav"))]
+    )
+    fav_list.sort(key=lambda x: int(x.get("published_ts") or 0), reverse=True)
+
+    sub = pick(
+        "探探模式",
+        [
+            f"📌 追蹤快滑 ({len(tr_queue)})",
+            f"🧭 AI 探索 ({len(di_queue)})",
+            f"⭐ 收藏精選夾 ({len(fav_list)})",
+            "⚙️ 詞庫與黑名單",
+        ],
+        "tt_subtab",
+    )
+    st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+
+    if sub.startswith("📌"):
+        if not tr_queue:
+            st.success("🎉 追蹤名單的新影片都滑完了！下個整點排程會自動補進新片。")
+            return
+        v = tr_queue[0]
+        is_expanded = (st.session_state.get("tt_expanded_vid") == v["video_id"])
+        ch_lbl = "📑 原片章節時間軸" if bool(v.get("has_chapters")) else "📝 影片簡介摘要"
+        st_code = v.get("summary_status", "pending")
+        if st_code == "too_long":
+            long_badge = "<span class='badge-hot'>🎙️ 長片 &gt;60分｜提示詞模式</span>"
+        elif st_code == "ready":
+            long_badge = "<span class='badge-ir'>⚡ AI 論述已就緒</span>"
+        else:
+            long_badge = "<span class='badge'>⏳ 待補濃縮</span>"
+
+        st.markdown(
+            f'<div class="tt-shell">'
+            f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">⏱ {_esc(v.get("duration_str", ""))}</span></div>'
+            f'<div class="tt-body">'
+            f'<div class="tt-meta"><span class="badge">{_esc(v.get("category", ""))}</span><span class="badge">{_esc(v.get("channel", ""))}</span>{long_badge}<span>🕒 {_esc(v.get("published_tw", ""))}</span><span>📦 剩餘 {len(tr_queue)} 張</span></div>'
+            f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
+            f'<div style="font-size:.86rem;color:#FFC83D;font-weight:800;margin-bottom:4px">{ch_lbl}</div>'
+            f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
+            f'</div></div>',
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
+        if not is_expanded:
+            _, b1, b2, _ = st.columns([1.2, 2.5, 2.5, 1.2])
+            if b1.button("❌ 左滑不想看", key="tt_btn_pass", use_container_width=True):
+                v["status"] = "passed"
+                v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                _sync_swipe_to_db("tracked", v["video_id"], "passed")
+                st.rerun(scope="fragment")
+            if b2.button("❤️ 右滑看主要論述", key="tt_btn_like", use_container_width=True):
+                st.session_state["tt_expanded_vid"] = v["video_id"]
+                st.rerun(scope="fragment")
+        else:
+            _, mid, _ = st.columns([0.8, 6.4, 0.8])
+            with mid:
+                _render_analysis_blocks(v, "tracked", f"tr_{v['video_id']}")
+                st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+                a1, a2, a3 = st.columns(3)
+                if a1.button("⭐ 存進精華庫並下一張", key="tt_btn_fav", use_container_width=True):
+                    v["status"], v["saved_fav"] = "liked", True
+                    v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                    st.session_state["tt_expanded_vid"] = None
+                    _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=True)
+                    st.rerun(scope="fragment")
+                a2.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
+                if a3.button("➡ 看完，下一張卡片", key="tt_btn_pass", use_container_width=True):
+                    v["status"], v["saved_fav"] = "liked", False
+                    v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                    st.session_state["tt_expanded_vid"] = None
+                    _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=False)
+                    st.rerun(scope="fragment")
+
+    elif sub.startswith("🧭"):
+        if not di_queue:
+            st.info("🧭 目前探索池卡片已滑完！排程將於每日 07:00 / 13:00 / 20:00 自動補充新題材。")
+            return
+        v = di_queue[0]
+        ch_lbl = "📑 原片章節時間軸" if bool(v.get("has_chapters")) else "📝 影片簡介摘要"
+        long_tag = "<span class='badge-hot'>🎙️ 長片 &gt;60分</span>" if v.get("summary_status") == "too_long" else "<span class='badge'>收藏後整點自動濃縮</span>"
+
+        st.markdown(
+            f'<div class="tt-shell">'
+            f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">⏱ {_esc(v.get("duration_str", ""))}</span></div>'
+            f'<div class="tt-body">'
+            f'<div class="tt-meta"><span class="badge-ir">{_esc(v.get("source_tag", "AI 探索"))}</span><span class="badge">{_esc(v.get("channel", ""))}</span>{long_tag}<span>🕒 {_esc(v.get("published_tw", ""))}</span><span>📦 剩餘 {len(di_queue)} 張</span></div>'
+            f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
+            f'<div style="font-size:.86rem;color:#FFC83D;font-weight:800;margin-bottom:4px">{ch_lbl}</div>'
+            f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
+            f'</div></div>',
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
+        _, b1, b2, _ = st.columns([1.2, 2.5, 2.5, 1.2])
+        if b1.button("❌ 左滑不想看", key="tt_btn_pass", use_container_width=True):
+            now_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+            v["status"], v["swiped_at"] = "passed", now_str
+            for kr in st.session_state.get("tt_keywords", []):
+                if kr.get("keyword") == v.get("source_keyword"):
+                    kr["weight"] = round(max(0.0, float(kr.get("weight") or 5.0) - 3.0), 2)
+                    kr["passes"] = int(kr.get("passes") or 0) + 1
+            cid = v.get("channel_id", "")
+            if cid:
+                bl_local = st.session_state.setdefault("tt_blacklist", [])
+                hit = next((b for b in bl_local if b.get("channel_id") == cid), None)
+                if hit:
+                    hit["pass_count"] = int(hit.get("pass_count") or 0) + 1
+                    hit["is_blocked"] = hit["pass_count"] >= 3
+                    hit["updated_at"] = now_str
+                else:
+                    bl_local.append({
+                        "channel_id": cid, "channel_name": v.get("channel", ""),
+                        "pass_count": 1, "is_blocked": False, "updated_at": now_str,
+                    })
+            _sync_swipe_to_db(
+                "discovery", v["video_id"], "passed",
+                src_keyword=v.get("source_keyword", ""),
+                channel_id=cid,
+                channel_name=v.get("channel", ""),
+            )
+            st.rerun(scope="fragment")
+        if b2.button("⭐ 右滑收入收藏夾", key="tt_btn_fav", use_container_width=True):
+            next_sum = "too_long" if v.get("summary_status") == "too_long" else "pending"
+            v["status"], v["summary_status"] = "bookmarked", next_sum
+            v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+            for kr in st.session_state.get("tt_keywords", []):
+                if kr.get("keyword") == v.get("source_keyword"):
+                    kr["weight"] = round(min(20.0, float(kr.get("weight") or 5.0) + 6.0), 2)
+                    kr["likes"] = int(kr.get("likes") or 0) + 1
+            _sync_swipe_to_db(
+                "discovery", v["video_id"], "bookmarked",
+                summary_status=next_sum, src_keyword=v.get("source_keyword", ""),
+            )
+            st.rerun(scope="fragment")
+
+    elif sub.startswith("⭐"):
+        if not fav_list:
+            st.info("⭐ 收藏夾目前是空的，去「AI 探索」右滑收藏或從「追蹤快滑」存進精華吧！")
+            return
+        for idx, v in enumerate(fav_list):
+            st_code = v.get("summary_status", "pending")
+            status_badge = "✅ 論述已就緒" if st_code == "ready" else ("🎙️ 長片提示詞模式" if st_code == "too_long" else "⏳ 等待整點解析")
+            with st.expander(f"[{status_badge}] {v.get('channel', '')}｜{v.get('title', '')} (⏱ {v.get('duration_str', '')})", expanded=(idx == 0)):
+                st.caption(f"發布時間：{v.get('published_tw', '')} ｜ 來源：{v.get('category') or v.get('source_tag', '')}")
+                if st_code == "pending":
+                    c_now, c_orig, c_rm = st.columns([1.2, 1.2, 1])
+                    if c_now.button("⚡ 不等整點，立即解析", key=f"now_{v['video_id']}_{idx}", use_container_width=True):
+                        with st.spinner("正在呼叫 Gemini 深度拆解影片論述…"):
+                            parsed = _analyze_now_in_app(v, v["_pool"])
+                            if parsed:
+                                v["summary_status"], v["ai_analysis"] = "ready", parsed
+                                for item in (tr_all if v["_pool"] == "tracked" else di_all):
+                                    if item.get("video_id") == v["video_id"]:
+                                        item["summary_status"], item["ai_analysis"] = "ready", parsed
+                                        break
+                                st.rerun(scope="fragment")
+                    c_orig.link_button("↗ 直接看 YouTube 原片", v["url"], use_container_width=True)
+                    if c_rm.button("🗑️ 移出收藏夾", key=f"rmfav_{v['video_id']}_{idx}", use_container_width=True):
+                        if v["_pool"] == "tracked":
+                            for item in tr_all:
+                                if item.get("video_id") == v["video_id"]:
+                                    item["saved_fav"] = False
+                            _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=False)
+                        else:
+                            for item in di_all:
+                                if item.get("video_id") == v["video_id"]:
+                                    item["status"] = "archived"
+                            _sync_swipe_to_db("discovery", v["video_id"], "archived")
+                        st.rerun(scope="fragment")
+                else:
+                    _render_analysis_blocks(v, v["_pool"], f"fav_{v['video_id']}_{idx}")
+                    f1, f2 = st.columns([1.5, 1])
+                    f1.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
+                    if f2.button("🗑️ 移出收藏夾", key=f"rmfav_{v['video_id']}_{idx}", use_container_width=True):
+                        if v["_pool"] == "tracked":
+                            for item in tr_all:
+                                if item.get("video_id") == v["video_id"]:
+                                    item["saved_fav"] = False
+                            _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=False)
+                        else:
+                            for item in di_all:
+                                if item.get("video_id") == v["video_id"]:
+                                    item["status"] = "archived"
+                            _sync_swipe_to_db("discovery", v["video_id"], "archived")
+                        st.rerun(scope="fragment")
+
+    else:
+        _render_admin_tab(tr_all, di_all)
+
+
+def tantan_page():
+    with st.container(key="tantan_card"):
+        _tantan_fragment()
 
 # ───────────────────────── 頁面五：實戰盲測練習（結合大盤與資金配置遊戲） ─────────────────────────
 PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
