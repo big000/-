@@ -314,47 +314,61 @@ if "--worker" in sys.argv:
 }}"""
             schema = _ai_response_schema()
             candidates = [GEMINI_MODEL]
-            for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
+            for m_cand in ("gemini-2.5-flash-lite", "gemini-flash-latest"):
                 if m_cand not in candidates:
                     candidates.append(m_cand)
-            for m_name in candidates:
-                try:
-                    resp = client.models.generate_content(
-                        model=m_name,
-                        contents=types.Content(parts=[types.Part(file_data=types.FileData(file_uri=url)), types.Part(text=prompt)]),
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=schema,
-                            temperature=0.2,
-                            max_output_tokens=4096,
-                        ),
-                    )
-                    parsed, perr = _safe_parse_ai_json(resp.text)
-                    if parsed and ("one_liner" in parsed and "core_arguments" in parsed):
-                        return parsed
-                    # 若仍解析失敗，用極快純文字修復一次
-                    if resp.text:
-                        fix_resp = client.models.generate_content(
+            for attempt_round in range(2):
+                shortest_wait = None
+                for m_name in candidates:
+                    try:
+                        resp = client.models.generate_content(
                             model=m_name,
-                            contents="請將以下不完整的 JSON 修正為完全合法且結構不變的 JSON（內文引號改用「」）：\n\n" + resp.text,
+                            contents=types.Content(parts=[types.Part(file_data=types.FileData(file_uri=url)), types.Part(text=prompt)]),
                             config=types.GenerateContentConfig(
                                 response_mime_type="application/json",
                                 response_schema=schema,
-                                temperature=0.0,
+                                temperature=0.2,
                                 max_output_tokens=4096,
                             ),
                         )
-                        parsed2, _ = _safe_parse_ai_json(fix_resp.text)
-                        if parsed2 and ("one_liner" in parsed2 and "core_arguments" in parsed2):
-                            return parsed2
-                    print(f"[Warn] Gemini JSON parse failed {url} ({m_name}): {perr}")
-                    continue
-                except Exception as e:
-                    if "404" in str(e) or "NOT_FOUND" in str(e):
-                        print(f"[Warn] Model {m_name} not found, trying fallback...")
+                        parsed, perr = _safe_parse_ai_json(resp.text)
+                        if parsed and ("one_liner" in parsed and "core_arguments" in parsed):
+                            return parsed
+                        if resp.text:
+                            fix_resp = client.models.generate_content(
+                                model=m_name,
+                                contents="請將以下不完整的 JSON 修正為完全合法且結構不變的 JSON（內文引號改用「」）：\n\n" + resp.text,
+                                config=types.GenerateContentConfig(
+                                    response_mime_type="application/json",
+                                    response_schema=schema,
+                                    temperature=0.0,
+                                    max_output_tokens=4096,
+                                ),
+                            )
+                            parsed2, _ = _safe_parse_ai_json(fix_resp.text)
+                            if parsed2 and ("one_liner" in parsed2 and "core_arguments" in parsed2):
+                                return parsed2
+                        print(f"[Warn] Gemini JSON parse failed {url} ({m_name}): {perr}")
                         continue
-                    print(f"[Warn] Gemini failed {url} ({m_name}): {e}")
-                    return None
+                    except Exception as e:
+                        es = str(e)
+                        if "404" in es or "NOT_FOUND" in es:
+                            print(f"[Warn] Model {m_name} not found, trying fallback...")
+                            continue
+                        if "429" in es or "RESOURCE_EXHAUSTED" in es or "Quota exceeded" in es:
+                            m_d = re.search(r"retry(?:Delay['\"]?:\s*['\"]?| in )([0-9]+(?:\.[0-9]+)?)s", es, re.I)
+                            w_sec = min(65.0, max(10.0, float(m_d.group(1)) + 1.5)) if m_d else 25.0
+                            if shortest_wait is None or w_sec < shortest_wait:
+                                shortest_wait = w_sec
+                            print(f"[Warn] Model {m_name} 429 rate-limited, trying next model (retry in {w_sec:.0f}s)...")
+                            continue
+                        print(f"[Warn] Gemini failed {url} ({m_name}): {e}")
+                        return None
+                if shortest_wait is not None and attempt_round == 0:
+                    print(f"[Info] All models 429 cooling down, sleeping {shortest_wait:.1f}s before retry...")
+                    time.sleep(shortest_wait)
+                else:
+                    break
             return None
 
         def match_tw50(title):
@@ -3739,9 +3753,10 @@ def _get_bg_manager():
     """
     return {
         "lock": threading.Lock(),
-        "ai_exec": ThreadPoolExecutor(max_workers=3, thread_name_prefix="gemini_ai"),
+        "ai_exec": ThreadPoolExecutor(max_workers=2, thread_name_prefix="gemini_ai"),
         "gh_exec": ThreadPoolExecutor(max_workers=1, thread_name_prefix="gh_sync"),
-        "ai_jobs": {},        # video_id -> dict
+        "ai_jobs": {},          # video_id -> dict
+        "model_cooldowns": {},  # model_name -> unix_ts
         "gh_pending": 0,
         "gh_last_err": "",
         "gh_last_ok_at": "",
@@ -4501,13 +4516,50 @@ def _build_app_ai_schema():
     )
 
 
-def _run_gemini_analysis_raw(v: dict, api_key: str, primary_model: str) -> tuple[dict | None, str]:
-    """純 Python 背景執行用 Gemini 解析函式（強制 response_schema 結構化輸出 ＋ 多層 JSON 自動修復）。"""
+def _parse_retry_delay_sec(err_str: str) -> float:
+    m = re.search(r"retry(?:Delay['\"]?:\s*['\"]?| in )([0-9]+(?:\.[0-9]+)?)s", str(err_str or ""), re.I)
+    if m:
+        try:
+            return min(75.0, max(8.0, float(m.group(1)) + 1.5))
+        except Exception:
+            pass
+    return 25.0
+
+
+def _format_gemini_err_zh(err_str: str) -> str:
+    s = str(err_str or "").strip()
+    if "429" in s or "RESOURCE_EXHAUSTED" in s or "Quota exceeded" in s:
+        sec = int(math.ceil(_parse_retry_delay_sec(s)))
+        return f"免費版 API 每分鐘 Token 額度已滿（已自動切換備援模型與等待仍達上限），請等約 {sec} 秒後按「🔄 重試解析」。"
+    if "API_KEY_INVALID" in s or "401" in s or "403" in s:
+        return "GEMINI_API_KEY 無效或權限不足，請檢查 Streamlit Secrets。"
+    if "404" in s or "NOT_FOUND" in s:
+        return "指定的 Gemini 模型名稱不存在，請檢查 GEMINI_MODEL 設定。"
+    # 避免噴出整坨原始 JSON 字典
+    m_msg = re.search(r"'message':\s*'([^']+)'", s)
+    if m_msg:
+        return m_msg.group(1)[:180]
+    return s[:200] if s else "解析失敗"
+
+
+def _run_gemini_analysis_raw(
+    v: dict,
+    api_key: str,
+    primary_model: str,
+    on_status=None,
+) -> tuple[dict | None, str]:
+    """純 Python 背景執行用 Gemini 解析函式：
+    - 強制 response_schema 結構化輸出 ＋ 多層 JSON 自動修復
+    - 遇 429 Free Tier 每分鐘 Token 上限時，自動記錄該模型冷卻時間並立即切換備援模型（各有獨立 250k TPM 額度）
+    - 若所有模型皆在冷卻，背景自動倒數等待 retryDelay 後重試，不直接噴紅字報錯
+    """
     if _genai is None or _genai_types is None:
         return None, "尚未安裝 `google-genai` 套件，請先在 `requirements.txt` 加上 `google-genai` 後重新部署。"
     if not api_key:
         return None, "請先在 Streamlit Secrets 設定 `GEMINI_API_KEY`。"
+
     client = _genai.Client(api_key=api_key)
+    mgr = _get_bg_manager()
     prompt = f"""請以「資深台股、美股與總經實戰量化交易員」的視角，對這部 YouTube 影片《{v['title']}》做**深度研究報告等級**的完整解析。
 參考大綱／章節：{v.get('preview_text', '')[:1500]}
 
@@ -4547,66 +4599,94 @@ def _run_gemini_analysis_raw(v: dict, api_key: str, primary_model: str) -> tuple
 }}"""
     schema = _build_app_ai_schema()
     model_candidates = [primary_model]
-    for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
+    for m_cand in ("gemini-2.5-flash-lite", "gemini-flash-latest"):
         if m_cand not in model_candidates:
             model_candidates.append(m_cand)
 
     last_err = ""
-    for m_name in model_candidates:
-        try:
-            resp = client.models.generate_content(
-                model=m_name,
-                contents=_genai_types.Content(
-                    parts=[
-                        _genai_types.Part(file_data=_genai_types.FileData(file_uri=v["url"])),
-                        _genai_types.Part(text=prompt),
-                    ]
-                ),
-                config=_genai_types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=schema,
-                    temperature=0.2,
-                    max_output_tokens=4096,
-                ),
-            )
-        except Exception as e_try:
-            last_err = str(e_try)
-            if "404" in last_err or "NOT_FOUND" in last_err:
-                continue
-            return None, last_err
+    for attempt_round in range(2):
+        now_ts = time.time()
+        with mgr["lock"]:
+            cd_map = dict(mgr.setdefault("model_cooldowns", {}))
 
-        raw_text = (resp.text or "").strip()
-        parsed, perr = _safe_parse_ai_json(raw_text)
-        if parsed and ("one_liner" in parsed or "core_arguments" in parsed):
-            return parsed, ""
+        ready_models = [m for m in model_candidates if now_ts >= float(cd_map.get(m, 0.0))]
+        if not ready_models:
+            # 所有模型都在 429 免費額度冷卻中 → 自動等待最早解鎖的那個模型，不直接報錯
+            earliest_m = min(model_candidates, key=lambda m: float(cd_map.get(m, 0.0)))
+            wait_sec = max(1.0, float(cd_map.get(earliest_m, now_ts)) - now_ts)
+            if wait_sec <= 75.0 and attempt_round == 0:
+                if on_status:
+                    on_status(f"免費額度冷卻中，{int(math.ceil(wait_sec))}s 後自動重試")
+                time.sleep(wait_sec)
+                ready_models = [earliest_m]
+            else:
+                break
 
-        # 第二層自癒：若模型仍產生語法瑕疵，改用純文字極速修復一次（不重新讀影片，約 1 秒）
-        if raw_text:
+        for m_name in ready_models:
+            if on_status:
+                on_status(f"使用 {m_name} 解析中")
             try:
-                fix_resp = client.models.generate_content(
+                resp = client.models.generate_content(
                     model=m_name,
-                    contents=(
-                        "以下是一段語法有瑕疵（可能漏逗號、未跳脫引號或截斷）的 JSON 報告。"
-                        "請原封不動保留所有中文內容與數據，將內文引號改為全形「」，修正成 100% 合法 JSON：\n\n"
-                        + raw_text
+                    contents=_genai_types.Content(
+                        parts=[
+                            _genai_types.Part(file_data=_genai_types.FileData(file_uri=v["url"])),
+                            _genai_types.Part(text=prompt),
+                        ]
                     ),
                     config=_genai_types.GenerateContentConfig(
                         response_mime_type="application/json",
                         response_schema=schema,
-                        temperature=0.0,
+                        temperature=0.2,
                         max_output_tokens=4096,
                     ),
                 )
-                parsed2, perr2 = _safe_parse_ai_json(fix_resp.text or "")
-                if parsed2 and ("one_liner" in parsed2 or "core_arguments" in parsed2):
-                    return parsed2, ""
-                last_err = f"回傳 JSON 解析失敗：{perr2 or perr}"
-            except Exception as e_fix:
-                last_err = f"回傳 JSON 解析失敗：{perr}（自動修復失敗：{e_fix}）"
-        else:
-            last_err = "Gemini 回傳空白內容"
+            except Exception as e_try:
+                last_err = str(e_try)
+                if "404" in last_err or "NOT_FOUND" in last_err:
+                    with mgr["lock"]:
+                        mgr["model_cooldowns"][m_name] = time.time() + 3600.0
+                    continue
+                if "429" in last_err or "RESOURCE_EXHAUSTED" in last_err or "Quota exceeded" in last_err:
+                    retry_s = _parse_retry_delay_sec(last_err)
+                    with mgr["lock"]:
+                        mgr["model_cooldowns"][m_name] = time.time() + retry_s
+                    # 立即切換下一個備援模型（各有獨立 250,000 TPM 額度）
+                    continue
+                return None, _format_gemini_err_zh(last_err)
 
-    return None, last_err or "Gemini 解析無回應"
+            raw_text = (resp.text or "").strip()
+            parsed, perr = _safe_parse_ai_json(raw_text)
+            if parsed and ("one_liner" in parsed or "core_arguments" in parsed):
+                return parsed, ""
+
+            # 第二層自癒：若模型仍產生語法瑕疵，改用純文字極速修復一次（不重新讀影片，約 1 秒）
+            if raw_text:
+                try:
+                    fix_resp = client.models.generate_content(
+                        model=m_name,
+                        contents=(
+                            "以下是一段語法有瑕疵（可能漏逗號、未跳脫引號或截斷）的 JSON 報告。"
+                            "請原封不動保留所有中文內容與數據，將內文引號改為全形「」，修正成 100% 合法 JSON：\n\n"
+                            + raw_text
+                        ),
+                        config=_genai_types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=schema,
+                            temperature=0.0,
+                            max_output_tokens=4096,
+                        ),
+                    )
+                    parsed2, perr2 = _safe_parse_ai_json(fix_resp.text or "")
+                    if parsed2 and ("one_liner" in parsed2 or "core_arguments" in parsed2):
+                        return parsed2, ""
+                    last_err = f"回傳 JSON 解析失敗：{perr2 or perr}"
+                except Exception as e_fix:
+                    last_err = f"回傳 JSON 解析失敗：{perr}（自動修復失敗：{e_fix}）"
+            else:
+                last_err = "Gemini 回傳空白內容"
+
+    return None, _format_gemini_err_zh(last_err)
 
 
 def _start_bg_analysis(v: dict, pool: str) -> bool:
@@ -4626,6 +4706,7 @@ def _start_bg_analysis(v: dict, pool: str) -> bool:
             return True
         mgr["ai_jobs"][vid] = {
             "status": "running",
+            "status_note": "排隊解析中",
             "video": v_copy,
             "pool": pool,
             "result": None,
@@ -4636,8 +4717,14 @@ def _start_bg_analysis(v: dict, pool: str) -> bool:
             "dismissed": False,
         }
 
+    def _set_note(note_txt: str):
+        with mgr["lock"]:
+            job = mgr["ai_jobs"].get(vid)
+            if job and job.get("status") == "running":
+                job["status_note"] = note_txt
+
     def _worker():
-        parsed, err = _run_gemini_analysis_raw(v_copy, api_key, primary_model)
+        parsed, err = _run_gemini_analysis_raw(v_copy, api_key, primary_model, on_status=_set_note)
         with mgr["lock"]:
             job = mgr["ai_jobs"].get(vid)
             if job:
@@ -4646,11 +4733,13 @@ def _start_bg_analysis(v: dict, pool: str) -> bool:
                     v_done["summary_status"] = "ready"
                     v_done["ai_analysis"] = parsed
                     job["status"] = "done"
+                    job["status_note"] = ""
                     job["video"] = v_done
                     job["result"] = parsed
                     job["error"] = ""
                 else:
                     job["status"] = "error"
+                    job["status_note"] = ""
                     job["error"] = err or "解析失敗"
                 job["finished_at"] = time.time()
                 job["notified"] = False
@@ -4722,7 +4811,9 @@ def _render_bg_status_bar_body():
         chips = []
         for r in running:
             sec = int(time.time() - float(r.get("started_at") or time.time()))
-            chips.append(f"<b>{_esc(r['video'].get('channel', ''))}</b>《{_esc(r['video'].get('title', '')[:24])}…》({sec}s)")
+            note = str(r.get("status_note") or "").strip()
+            note_s = f"・{_esc(note)}" if note else ""
+            chips.append(f"<b>{_esc(r['video'].get('channel', ''))}</b>《{_esc(r['video'].get('title', '')[:22])}…》({sec}s{note_s})")
         sync_txt = f" ｜ ☁️ 背景同步 {gh_pending} 筆操作中…" if gh_pending > 0 else ""
         if chips:
             st.markdown(
