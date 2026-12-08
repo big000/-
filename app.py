@@ -79,7 +79,7 @@ if "--worker" in sys.argv:
             return {
                 "updated_at": datetime.now(TZ_TW).strftime("%Y-%m-%d %H:%M:%S"),
                 "tracked_feed": [], "discovery_feed": [], "favorites": [], "blacklist": [], "ir_archive_30d": [],
-                "keywords": [dict(k, likes=0, passes=0, last_decay_date=td, active=True) for k in INITIAL_KEYWORDS],
+                "keywords": [dict(k, likes=0, reads=0, passes=0, last_decay_date=td, active=True) for k in INITIAL_KEYWORDS],
             }
 
         def ensure_branch():
@@ -572,17 +572,21 @@ if "--worker" in sys.argv:
         if gemini_key and (os.getenv("FORCE_EVOLVE") == "1" or (now_tw.weekday() in (2, 6) and now_tw.hour >= 19)):
             c3d = int((now_tw - timedelta(days=3)).timestamp())
             c7d = int((now_tw - timedelta(days=7)).timestamp())
-            tr_t = [f"{v['title']} ({v.get('preview_text', '')[:50]})" for v in db_after["tracked_feed"] if int(v.get("published_ts") or 0) >= c3d][:20]
-            fv_t = [v["title"] for v in db_after["discovery_feed"] if v.get("status") == "bookmarked" and int(v.get("published_ts") or 0) >= c7d][:15]
-            if tr_t or fv_t:
+            tr_t = [f"[追蹤精選] {v['title']} ({v.get('preview_text', '')[:50]})" for v in db_after["tracked_feed"] if v.get("status") != "passed" and int(v.get("published_ts") or 0) >= c3d][:18]
+            bm_t = [f"[探索收藏] {v['title']}" for v in db_after["discovery_feed"] if v.get("status") == "bookmarked" and int(v.get("published_ts") or 0) >= c7d][:12]
+            lk_t = [f"[探索已讀] {v['title']}" for v in db_after["discovery_feed"] if v.get("status") == "liked" and int(v.get("published_ts") or 0) >= c7d][:12]
+            top_ema = [r["keyword"] for r in sorted(db_after.get("keywords", []), key=lambda x: float(x.get("weight") or 0), reverse=True) if float(r.get("weight") or 0) >= 6.0][:8]
+            if tr_t or bm_t or lk_t:
                 try:
+                    ema_hint = f"\n目前高權重偏好詞（請延伸互補新題材、避免完全重複）：{', '.join(top_ema)}\n" if top_ema else "\n"
                     r_kw = genai.Client(api_key=gemini_key).models.generate_content(
                         model=GEMINI_MODEL,
                         contents=(
-                            "你是台股與總經交易員的情報雷達。請從以下近期高手影片與收藏標題中，萃取 5 個"
-                            "『最新浮現、具體且適合拿去 YouTube 搜尋深度分析片』的繁體中文關鍵字組"
-                            "（每組 2~3 詞以空白隔開，避開存股新手詞與籠統字眼），嚴格回傳 JSON 陣列：\n"
-                            + "\n".join(tr_t + fv_t)
+                            "你是台股與總經交易員的大數據情報雷達。以下包含使用者近期『收藏』與『看完重點滑下一張』的優質影片標題（皆為正向偏好訊號）。"
+                            "請從中萃取 5 個『最新浮現、具體且適合拿去 YouTube 搜尋深度分析片』的繁體中文關鍵字組"
+                            "（每組 2~3 詞以空白隔開，避開存股新手詞與籠統字眼），嚴格回傳 JSON 陣列："
+                            + ema_hint
+                            + "\n".join(tr_t + bm_t + lk_t)
                         ),
                         config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3),
                     )
@@ -613,7 +617,7 @@ if "--worker" in sys.argv:
                 if nk in by_k:
                     by_k[nk]["weight"] = round(min(EMA_CAP, float(by_k[nk]["weight"]) + 3.0), 2)
                 else:
-                    it = {"keyword": nk, "type": "dynamic", "axis": "動態趨勢", "weight": 5.0, "likes": 0, "passes": 0, "last_decay_date": today_str, "active": True}
+                    it = {"keyword": nk, "type": "dynamic", "axis": "動態趨勢", "weight": 5.0, "likes": 0, "reads": 0, "passes": 0, "last_decay_date": today_str, "active": True}
                     out.append(it)
                     by_k[nk] = it
             ev = [r for r in out if r.get("type") == "evergreen"]
@@ -4373,29 +4377,36 @@ def _sync_swipe_bg(
             db["favorites"] = [x for x in favs if x.get("video_id") != video_id]
 
         if pool == "discovery":
-            if src_keyword and new_status in ("bookmarked", "passed"):
+            if src_keyword and new_status in ("bookmarked", "liked", "passed"):
                 for kr in db.get("keywords", []):
                     if kr.get("keyword") == src_keyword:
                         w = float(kr.get("weight") or 5.0)
                         if new_status == "bookmarked":
                             kr["weight"] = round(min(20.0, w + 6.0), 2)
                             kr["likes"] = int(kr.get("likes") or 0) + 1
+                        elif new_status == "liked":
+                            kr["weight"] = round(min(20.0, w + 4.5), 2)
+                            kr["reads"] = int(kr.get("reads") or 0) + 1
                         else:
-                            kr["weight"] = round(max(0.0, w - 3.0), 2)
+                            kr["weight"] = round(max(0.0, w - 3.5), 2)
                             kr["passes"] = int(kr.get("passes") or 0) + 1
                         break
-            if new_status == "passed" and channel_id:
+            if channel_id:
                 bl = db.setdefault("blacklist", [])
                 hit = next((b for b in bl if b.get("channel_id") == channel_id), None)
-                if hit:
-                    hit["pass_count"] = int(hit.get("pass_count") or 0) + 1
-                    hit["is_blocked"] = hit["pass_count"] >= 3
+                if new_status == "passed":
+                    if hit:
+                        hit["pass_count"] = int(hit.get("pass_count") or 0) + 1
+                        hit["is_blocked"] = hit["pass_count"] >= 3
+                        hit["updated_at"] = now_str
+                    else:
+                        bl.append({
+                            "channel_id": channel_id, "channel_name": channel_name,
+                            "pass_count": 1, "is_blocked": False, "updated_at": now_str,
+                        })
+                elif new_status in ("bookmarked", "liked") and hit and not bool(hit.get("is_blocked")) and int(hit.get("pass_count") or 0) > 0:
+                    hit["pass_count"] = max(0, int(hit.get("pass_count") or 0) - 1)
                     hit["updated_at"] = now_str
-                else:
-                    bl.append({
-                        "channel_id": channel_id, "channel_name": channel_name,
-                        "pass_count": 1, "is_blocked": False, "updated_at": now_str,
-                    })
 
     _enqueue_gh_mutate(_mutate, f"Sync {pool}:{video_id} -> {new_status}")
 
@@ -4418,6 +4429,7 @@ def _save_keywords_to_db(df_edited: pd.DataFrame) -> bool:
         cleaned.append({
             "keyword": kw, "type": ktype, "axis": axis, "weight": w,
             "likes": int(r.get("likes") or 0) if pd.notna(r.get("likes")) else 0,
+            "reads": int(r.get("reads") or 0) if pd.notna(r.get("reads")) else 0,
             "passes": int(r.get("passes") or 0) if pd.notna(r.get("passes")) else 0,
             "last_decay_date": str(r.get("last_decay_date") or today_str).strip() or today_str,
             "active": bool(r.get("active", True)),
@@ -5083,18 +5095,24 @@ def _render_admin_tab(tr_all: list, di_all: list):
     tc2.caption("收藏已改為與黑名單相同的獨立 `favorites` 雲端資料表，點左側按鈕可驗證寫入權限。")
 
     with st.expander("🧠 5 日 EMA 關鍵字詞庫（直接在網頁增刪與調分）", expanded=True):
-        st.caption("常駐詞 (`evergreen`) 永不淘汰；動態詞 (`dynamic`) 權重上限 20、跌破 1.2 自動淘汰。編輯後按下方「💾 儲存詞庫變更」。")
+        st.caption("計分規則：⭐ 收藏 +6.0 ｜ ⏭️ 下一張（已吸收重點）+4.5 ｜ ✕ 不想看 -3.5。常駐詞 (`evergreen`) 永不淘汰；動態詞 (`dynamic`) 權重上限 20、跌破 1.2 自動淘汰。")
         if kw_rows:
             df_kw = pd.DataFrame(kw_rows)
+            if "reads" not in df_kw.columns:
+                df_kw["reads"] = 0
             df_kw["weight"] = pd.to_numeric(df_kw["weight"], errors="coerce").fillna(5.0)
             df_kw["likes"] = pd.to_numeric(df_kw["likes"], errors="coerce").fillna(0).astype(int)
+            df_kw["reads"] = pd.to_numeric(df_kw["reads"], errors="coerce").fillna(0).astype(int)
             df_kw["passes"] = pd.to_numeric(df_kw["passes"], errors="coerce").fillna(0).astype(int)
             df_kw["active"] = df_kw["active"].astype(bool)
+            col_order = ["keyword", "type", "axis", "weight", "likes", "reads", "passes", "last_decay_date", "active"]
+            df_kw = df_kw[[c for c in col_order if c in df_kw.columns] + [c for c in df_kw.columns if c not in col_order]]
         else:
             df_kw = pd.DataFrame({
                 "keyword": pd.Series(dtype="str"), "type": pd.Series(dtype="str"),
                 "axis": pd.Series(dtype="str"), "weight": pd.Series(dtype="float"),
-                "likes": pd.Series(dtype="int"), "passes": pd.Series(dtype="int"),
+                "likes": pd.Series(dtype="int"), "reads": pd.Series(dtype="int"),
+                "passes": pd.Series(dtype="int"),
                 "last_decay_date": pd.Series(dtype="str"), "active": pd.Series(dtype="bool"),
             })
 
@@ -5105,8 +5123,9 @@ def _render_admin_tab(tr_all: list, di_all: list):
                 "type": st.column_config.SelectboxColumn("類型", options=["evergreen", "dynamic"], default="dynamic"),
                 "axis": st.column_config.SelectboxColumn("軸線", options=["總經資金", "盤勢籌碼", "策略心法", "動態趨勢"], default="動態趨勢"),
                 "weight": st.column_config.NumberColumn("EMA權重", min_value=0.0, max_value=20.0, step=0.5, format="%.2f", default=5.0),
-                "likes": st.column_config.NumberColumn("右滑", disabled=True),
-                "passes": st.column_config.NumberColumn("左滑", disabled=True),
+                "likes": st.column_config.NumberColumn("收藏(+6)", disabled=True),
+                "reads": st.column_config.NumberColumn("下一張(+4.5)", disabled=True),
+                "passes": st.column_config.NumberColumn("不想看(-3.5)", disabled=True),
                 "last_decay_date": st.column_config.TextColumn("上次衰減日", disabled=True),
                 "active": st.column_config.CheckboxColumn("啟用", default=True),
             },
@@ -5430,7 +5449,7 @@ def _tantan_fragment():
                 unsafe_allow_html=True,
             )
             st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
-            b1, b2 = st.columns(2)
+            b1, b2, b3 = st.columns(3)
             if b1.button("✕ 左滑不想看", key="tt_btn_pass", use_container_width=True):
                 now_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
                 cid = v.get("channel_id", "")
@@ -5438,7 +5457,7 @@ def _tantan_fragment():
                 deferred.discard(v["video_id"])
                 for kr in st.session_state.get("tt_keywords", []):
                     if kr.get("keyword") == v.get("source_keyword"):
-                        kr["weight"] = round(max(0.0, float(kr.get("weight") or 5.0) - 3.0), 2)
+                        kr["weight"] = round(max(0.0, float(kr.get("weight") or 5.0) - 3.5), 2)
                         kr["passes"] = int(kr.get("passes") or 0) + 1
                 if cid:
                     bl_local = st.session_state.setdefault("tt_blacklist", [])
@@ -5460,9 +5479,11 @@ def _tantan_fragment():
                 )
                 st.rerun(scope="fragment")
             if b2.button("⭐ 收入收藏夾", key="tt_btn_fav", use_container_width=True):
+                now_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                cid = v.get("channel_id", "")
                 next_sum = "too_long" if v.get("summary_status") == "too_long" else ("ready" if _parse_ai_obj(v) else "pending")
                 v["status"], v["summary_status"] = "bookmarked", next_sum
-                v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                v["swiped_at"] = now_str
                 deferred.discard(v["video_id"])
                 fav_rec = _make_fav_record(v, "discovery")
                 fav_ss = st.session_state.setdefault("tt_favorites", [])
@@ -5472,11 +5493,37 @@ def _tantan_fragment():
                     if kr.get("keyword") == v.get("source_keyword"):
                         kr["weight"] = round(min(20.0, float(kr.get("weight") or 5.0) + 6.0), 2)
                         kr["likes"] = int(kr.get("likes") or 0) + 1
+                if cid:
+                    for b in st.session_state.get("tt_blacklist", []):
+                        if b.get("channel_id") == cid and not bool(b.get("is_blocked")) and int(b.get("pass_count") or 0) > 0:
+                            b["pass_count"] = max(0, int(b.get("pass_count") or 0) - 1)
+                            b["updated_at"] = now_str
                 _sync_swipe_bg(
                     "discovery", v["video_id"], "bookmarked",
                     summary_status=next_sum, fav_record=fav_rec, src_keyword=v.get("source_keyword", ""),
+                    channel_id=cid, channel_name=v.get("channel", ""),
                 )
-                st.toast("⭐ 已收入跨裝置收藏夾！")
+                st.toast("⭐ 已收入跨裝置收藏夾（關鍵字 +6.0）！")
+                st.rerun(scope="fragment")
+            if b3.button("下一張 →", key="tt_btn_next", use_container_width=True):
+                now_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                cid = v.get("channel_id", "")
+                v["status"], v["swiped_at"] = "liked", now_str
+                deferred.discard(v["video_id"])
+                for kr in st.session_state.get("tt_keywords", []):
+                    if kr.get("keyword") == v.get("source_keyword"):
+                        kr["weight"] = round(min(20.0, float(kr.get("weight") or 5.0) + 4.5), 2)
+                        kr["reads"] = int(kr.get("reads") or 0) + 1
+                if cid:
+                    for b in st.session_state.get("tt_blacklist", []):
+                        if b.get("channel_id") == cid and not bool(b.get("is_blocked")) and int(b.get("pass_count") or 0) > 0:
+                            b["pass_count"] = max(0, int(b.get("pass_count") or 0) - 1)
+                            b["updated_at"] = now_str
+                _sync_swipe_bg(
+                    "discovery", v["video_id"], "liked",
+                    src_keyword=v.get("source_keyword", ""),
+                    channel_id=cid, channel_name=v.get("channel", ""),
+                )
                 st.rerun(scope="fragment")
 
             st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
