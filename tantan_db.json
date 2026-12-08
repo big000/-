@@ -1,0 +1,149 @@
+{
+  "updated_at": "2026-12-08 13:00:43",
+  "tracked_feed": [],
+  "discovery_feed": [],
+  "blacklist": [],
+  "ir_archive_30d": [],
+  "keywords": [
+    {
+      "keyword": "總經 資金流向 流動性",
+      "type": "evergreen",
+      "axis": "總經資金",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "匯率 央行 殖利率 結構",
+      "type": "evergreen",
+      "axis": "總經資金",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "美債 聯準會 景氣循環",
+      "type": "evergreen",
+      "axis": "總經資金",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "台股 籌碼 外資期貨 盤勢",
+      "type": "evergreen",
+      "axis": "盤勢籌碼",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "台股 供應鏈 產業深度分析",
+      "type": "evergreen",
+      "axis": "盤勢籌碼",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "法人籌碼 融資維持率 轉折",
+      "type": "evergreen",
+      "axis": "盤勢籌碼",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "交易系統 風控 資金控管",
+      "type": "evergreen",
+      "axis": "策略心法",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "量化回測 趨勢交易 停損",
+      "type": "evergreen",
+      "axis": "策略心法",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "波段交易 心法 賺賠比",
+      "type": "evergreen",
+      "axis": "策略心法",
+      "weight": 8.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "台幣貶值 出口商 美元",
+      "type": "dynamic",
+      "axis": "動態趨勢",
+      "weight": 6.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "00631L 正2 槓桿策略",
+      "type": "dynamic",
+      "axis": "動態趨勢",
+      "weight": 6.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "台積電 CoWoS 先進封裝",
+      "type": "dynamic",
+      "axis": "動態趨勢",
+      "weight": 5.5,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "美股 AI伺服器 財報",
+      "type": "dynamic",
+      "axis": "動態趨勢",
+      "weight": 5.5,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    },
+    {
+      "keyword": "台股 大盤 年線 均線",
+      "type": "dynamic",
+      "axis": "動態趨勢",
+      "weight": 5.0,
+      "likes": 0,
+      "passes": 0,
+      "last_decay_date": "2026-12-08",
+      "active": true
+    }
+  ]
+}
