@@ -1383,23 +1383,30 @@ INTRA_JS = (
 )
 
 FX_INTRA_JS = (
-    'const fmtTW=ts=>new Intl.DateTimeFormat("zh-TW",{timeZone:"Asia/Taipei",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(ts*1000));'
+    'const twParts=ts=>{const d=new Date((ts+28800)*1000);return{day:pad(d.getUTCMonth()+1)+"/"+pad(d.getUTCDate()),hm:pad(d.getUTCHours())+":"+pad(d.getUTCMinutes())};};'
+    'const baseDay=twParts(D.startTs).day;'
+    'const ptMap=new Map();D.pts.forEach(p=>{if(p[0]>=D.startTs&&p[0]<=D.endTs)ptMap.set(p[0],p);});'
+    'const sortedPts=Array.from(ptMap.values()).sort((a,b)=>a[0]-b[0]);'
+    'const seriesData=[];'
+    'if(!ptMap.has(D.startTs))seriesData.push({time:D.startTs});'
+    'sortedPts.forEach(p=>seriesData.push({time:p[0],value:p[2]}));'
+    'if(D.endTs>D.startTs&&!ptMap.has(D.endTs))seriesData.push({time:D.endTs});'
+    'seriesData.sort((a,b)=>a.time-b.time);'
+    'const firstNextObj=seriesData.find(x=>twParts(x.time).day!==baseDay);'
+    'const firstNextDayTs=firstNextObj?firstNextObj.time:null;'
+    'const fmtCrossTW=ts=>{const p=twParts(ts);return p.day===baseDay?p.hm:(p.day+" "+p.hm);};'
+    'const fmtTickTW=ts=>{const p=twParts(ts);if(p.day===baseDay)return p.hm;return(ts===firstNextDayTs||p.hm==="00:00")?(p.day+" "+p.hm):p.hm;};'
     'chart=mk({handleScroll:false,handleScale:false,'
-    'localization:{timeFormatter:t=>typeof t==="number"?fmtTW(t):String(t)},'
+    'localization:{timeFormatter:t=>typeof t==="number"?fmtCrossTW(t):String(t)},'
     'timeScale:{visible:true,borderColor:"#1f1f26",timeVisible:true,secondsVisible:false,fixLeftEdge:true,fixRightEdge:true,rightOffset:0,'
-    'tickMarkFormatter:t=>typeof t==="number"?fmtTW(t):String(t)},'
+    'tickMarkFormatter:t=>typeof t==="number"?fmtTickTW(t):String(t)},'
     'rightPriceScale:{borderColor:"#1f1f26",scaleMargins:{top:.12,bottom:.12}}});'
     'const fxUp=DN,fxDn=UP,fmt={type:"price",precision:4,minMove:.0001};'
     'const fx=chart.addBaselineSeries({baseValue:{type:"price",price:D.base},topLineColor:fxUp,'
     'topFillColor1:"rgba(34,197,94,.03)",topFillColor2:"rgba(34,197,94,.30)",'
     'bottomLineColor:fxDn,bottomFillColor1:"rgba(255,77,90,.30)",bottomFillColor2:"rgba(255,77,90,.03)",'
     'lineWidth:2,priceLineVisible:false,lastValueVisible:true,priceFormat:fmt});'
-    'const ptMap=new Map();D.pts.forEach(p=>{if(p[0]>=D.startTs&&p[0]<=D.endTs)ptMap.set(p[0],p);});'
-    'const sortedPts=Array.from(ptMap.values()).sort((a,b)=>a[0]-b[0]);'
-    'const seriesData=[{time:D.startTs}];'
-    'sortedPts.forEach(p=>seriesData.push({time:p[0],value:p[2]}));'
-    'if(D.endTs>D.startTs)seriesData.push({time:D.endTs});'
-    'seriesData.sort((a,b)=>a.time-b.time);fx.setData(seriesData);'
+    'fx.setData(seriesData);'
     'fx.createPriceLine({price:D.base,color:"rgba(255,255,255,.58)",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:"觀察基準 "+D.base.toFixed(4)});'
     'if(D.closePx!=null)fx.createPriceLine({price:D.closePx,color:"#facc15",lineWidth:2,lineStyle:2,axisLabelVisible:true,title:D.closeLabel+" "+D.closePx.toFixed(4)});'
     'const setWindow=()=>{try{chart.timeScale().setVisibleRange({from:D.startTs,to:D.endTs});}catch(e){chart.timeScale().fitContent();}};'
@@ -1408,7 +1415,7 @@ FX_INTRA_JS = (
     'const statusEl=document.getElementById("status");if(statusEl){statusEl.textContent=D.status||"固定觀察窗";statusEl.className="status-"+(D.statusClass||"off");}'
     'function nearestAt(t){if(!sortedPts.length)return null;let lo=0,hi=sortedPts.length-1;while(lo<hi){const mid=(lo+hi+1)>>1;if(sortedPts[mid][0]<=t)lo=mid;else hi=mid-1;}return sortedPts[lo][0]<=t?sortedPts[lo]:sortedPts[0];}'
     'function show(t){const p=nearestAt(t);if(!p){lg.textContent="尚無可用匯率報價｜沿用最近交易時段";return;}'
-    'const dt=fmtTW(p[0]),delta=p[2]-D.base,clr=delta>=0?fxUp:fxDn,sg=delta>=0?"+":"",pc=D.base?delta/D.base*100:0;'
+    'const dt=fmtCrossTW(p[0]),delta=p[2]-D.base,clr=delta>=0?fxUp:fxDn,sg=delta>=0?"+":"",pc=D.base?delta/D.base*100:0;'
     'lg.innerHTML=`<b style="color:${clr}">${dt}</b> USD/TWD <b>${Number(p[2]).toFixed(4)}</b> <span style="color:${clr}">${sg}${delta.toFixed(4)} (${sg}${pc.toFixed(2)}%)</span>｜基準 ${Number(D.base).toFixed(4)}<br><span style="color:#6ee7a1">綠＝台幣貶值／台股偏空</span>；<span style="color:#ff7b86">紅＝台幣升值／台股偏多</span>`;}'
     'chart.subscribeCrosshairMove(q=>{if(q&&q.time!=null)show(tkey(q.time));});show(sortedPts.length?sortedPts[sortedPts.length-1][0]:D.startTs);'
     '</script>'
@@ -1629,7 +1636,10 @@ def fx_intraday_html(d, h=390, daily=None):
     close_ts = int(close_cutoff.timestamp())
     latest_dt = window.index[-1].to_pydatetime() if not window.empty else None
     stale = latest_dt is None or (now - latest_dt).total_seconds() > 45 * 60
-    latest_text = latest_dt.strftime("%m/%d %H:%M") if latest_dt else "無報價"
+    latest_text = (
+        latest_dt.strftime("%H:%M") if (latest_dt and latest_dt.date() == start.date())
+        else (latest_dt.strftime("%m/%d %H:%M") if latest_dt else "無報價")
+    )
     status_text = (f"時間窗 {start:%m/%d %H:%M} → {end:%m/%d %H:%M}｜最後報價 {latest_text}｜"
                    f"{'沿用最近有效時段' if fallback or stale else '報價更新中'}")
     if close_px is not None:
