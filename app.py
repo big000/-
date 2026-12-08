@@ -1538,9 +1538,15 @@ def intraday_html(d, prev, h=390, step=60, floor=20, dec=0, mm=1, start_hr=9, du
     ref_day = d_clean.index[-1].date() if not d_clean.empty else datetime.now(TZ).date()
     start_dt = TZ.localize(datetime.combine(ref_day, dtime(start_hr, 0)))
     end_dt = start_dt + timedelta(minutes=dur_min)
+    now_tw = datetime.now(TZ)
     close_was_added = False
     close_day = pd.Timestamp(session_date).date() if session_date is not None else ref_day
-    if session_close is not None and close_day == ref_day and end_dt.time() == dtime(13, 30):
+    if (
+        session_close is not None
+        and close_day == ref_day
+        and end_dt.time() == dtime(13, 30)
+        and now_tw >= end_dt
+    ):
         try:
             close_value = float(session_close)
             if np.isfinite(close_value) and close_value > 0:
@@ -2212,6 +2218,9 @@ def strategy_data():
             df.loc[day, ["Open", "High", "Low", "Close", "Volume"]] = [o, h, l, c, v]
         df = df.sort_index()
 
+    if not df.empty:
+        df.attrs["official_days"] = sorted(dt.strftime("%Y-%m-%d") for dt in official_stock.keys())
+
     return df, idx_df
 
 def _calc_ma(series, n, ma_type):
@@ -2567,10 +2576,17 @@ def strategy_page():
             if d.empty:
                 st.warning("目前抓不到 5 分 K 分時資料(可能休市或 Yahoo 暫時無回應)。")
             else:
+                last_d = df.index[-1] if not df.empty else None
+                last_d_str = pd.Timestamp(last_d).strftime("%Y-%m-%d") if last_d is not None else ""
+                off_days = set(df.attrs.get("official_days", [])) if not df.empty else set()
+                has_official_close = (
+                    last_d is not None
+                    and (last_d_str in off_days or pd.Timestamp(last_d).date() < datetime.now(TZ).date())
+                )
                 components.html(intraday_html(
                     d, prev_close(df, d), h=390, step=300, floor=0.5, dec=2, mm=0.01,
-                    session_close=(float(df["Close"].iloc[-1]) if not df.empty else None),
-                    session_date=(df.index[-1] if not df.empty else None)), height=400)
+                    session_close=(float(df["Close"].iloc[-1]) if has_official_close else None),
+                    session_date=(last_d if has_official_close else None)), height=400)
         else:
             components.html(daily_html(df, h=560, n=600, is_amount=False, markers=strat_markers), height=560)
 
