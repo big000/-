@@ -218,37 +218,64 @@ if "--worker" in sys.argv:
             if not gemini_key:
                 return None
             client = genai.Client(api_key=gemini_key)
-            prompt = f"""請以「台股與總經實戰交易員」的視角，深度解析這部 YouTube 影片《{title}》的完整論述脈絡。
+            prompt = f"""請以「資深台股、美股與總經實戰量化交易員」的視角，對這部 YouTube 影片《{title}》做**深度研究報告等級**的完整解析。
 參考章節／大綱線索（供核對結構用）：
-{hint[:1200]}
+{hint[:1500]}
 
-請嚴格輸出 JSON（不要額外廢話，所有欄位請寫得紮實、具體、有深度，切勿籠統帶過）：
+【撰寫標準】
+- 嚴禁空泛概括或只看標題臆測，必須忠實還原影片內講者的邏輯推演、舉例與實證數據。
+- 每個論述點請寫足 90～150 字，清楚交代「背景現象 → 因果傳導機制 → 對盤勢或資金面的實質影響」。
+- 所有提及的數字、價位、日期、指標水位（如殖利率、匯率、均線、EPS、本益比、外資期貨空單、融資維持率等）務必精準保留。
+
+請嚴格輸出 JSON（不要額外廢話）：
 {{
-  "one_liner": "一句話點破這支影片最核心的結論、市場判讀與交易價值（65字內）",
+  "one_liner": "一句話直指這支影片最核心的市場結論與交易價值（80字內，精準有力）",
+  "market_stance": "講者整體多空立場與時間維度判讀（例如：短線震盪偏保守／中長線多頭未破，並簡述核心依據，60字內）",
   "core_arguments": [
-    "主要論述 1【標題/主題】：完整拆解因果鏈與底層結構變化，必須保留講者提到的具體數據水位、時間點或比率",
-    "主要論述 2【標題/主題】：...",
-    "主要論述 3【標題/主題】：...",
-    "主要論述 4【標題/主題】：..."
+    "【論述主題 1】完整展開因果鏈、底層結構變化與講者推論過程，保留所有具體數據與時間點（90～150字）",
+    "【論述主題 2】...",
+    "【論述主題 3】...",
+    "【論述主題 4】...",
+    "【論述主題 5】..."
+  ],
+  "key_data_points": [
+    "關鍵數據／價位／事件 1（例如：關鍵水位、財報數字、政策時間點或籌碼門檻）",
+    "關鍵數據／價位／事件 2",
+    "關鍵數據／價位／事件 3",
+    "關鍵數據／價位／事件 4"
   ],
   "trading_details": {{
-    "targets_and_sectors": "詳細列出影片提及的具體台股/美股個股、ETF、指數或上下游供應鏈，並說明講者對各族群的多空看法與理由（若無個股請明確說明）",
-    "strategy_and_mindset": "拆解可落地的交易策略、進出場條件、關鍵支撐/壓力點位、資金配置／槓桿節奏，以及講者強調的交易心法",
-    "risks_and_counterpoints": "詳述講者警示的潛生風險、反面情境（若數據或走勢不如預期會如何演變），以及投資人最容易踩雷的盲點"
-  }}
-}}""".replace("潛生風險", "潛在風險")
-            try:
-                resp = client.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=types.Content(parts=[types.Part(file_data=types.FileData(file_uri=url)), types.Part(text=prompt)]),
-                    config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2),
-                )
-                raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
-                parsed = json.loads(raw)
-                return parsed if ("one_liner" in parsed and "core_arguments" in parsed) else None
-            except Exception as e:
-                print(f"[Warn] Gemini failed {url}: {e}")
-                return None
+    "targets_and_sectors": "詳盡盤點影片提及的台美股個股、ETF（如正2/大盤型/債券型）、指數與上下游產業供應鏈，說明講者對各族群看多或看空的具體邏輯、受惠與受害對比（若全片無個股請明確註明，120～220字）",
+    "strategy_and_mindset": "具體拆解可落地的操作策略：進出場觸發條件、關鍵支撐／壓力區間、資金控管與槓桿加減碼節奏，以及講者強調的紀律與交易心法（120～220字）",
+    "risks_and_counterpoints": "深度拆解講者警示的潛在風險、反面劇本（若關鍵數據或走勢不如預期會如何演變）、論點失效的警戒訊號，以及投資人最容易忽略的盲點（120～220字）"
+  }},
+  "actionable_checklist": [
+    "本週／盤中可直接追蹤驗證的觀察項目 1（含觀察指標與判斷方向）",
+    "本週／盤中可直接追蹤驗證的觀察項目 2",
+    "本週／盤中可直接追蹤驗證的觀察項目 3"
+  ]
+}}"""
+            candidates = [GEMINI_MODEL]
+            for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
+                if m_cand not in candidates:
+                    candidates.append(m_cand)
+            for m_name in candidates:
+                try:
+                    resp = client.models.generate_content(
+                        model=m_name,
+                        contents=types.Content(parts=[types.Part(file_data=types.FileData(file_uri=url)), types.Part(text=prompt)]),
+                        config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.25),
+                    )
+                    raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
+                    parsed = json.loads(raw)
+                    return parsed if ("one_liner" in parsed and "core_arguments" in parsed) else None
+                except Exception as e:
+                    if "404" in str(e) or "NOT_FOUND" in str(e):
+                        print(f"[Warn] Model {m_name} not found, trying fallback...")
+                        continue
+                    print(f"[Warn] Gemini failed {url} ({m_name}): {e}")
+                    return None
+            return None
 
         def match_tw50(title):
             for code, aliases in TW50.items():
@@ -652,61 +679,148 @@ TW50_CONSTITUENTS = {
     "3661": ["世芯-KY", "世芯"],
 }
 
-# ───────────────────────── 全域樣式（高對比字體） ─────────────────────────
+# ───────────────────────── 全域樣式（黑曜石 × 香檳金 旗艦量化終端風格） ─────────────────────────
 st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Noto+Sans+TC:wght@400;500;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
+:root{
+  --bg-deep:#06070c;
+  --surface-1:rgba(19,17,30,.88);
+  --surface-2:rgba(28,24,44,.94);
+  --surface-3:#241e38;
+  --gold:#FFC83D;
+  --gold-soft:rgba(255,200,61,.18);
+  --gold-line:rgba(255,200,61,.32);
+  --violet-line:rgba(139,92,246,.28);
+  --border-subtle:rgba(255,255,255,.085);
+  --text-main:#f8fafc;
+  --text-sub:#cbd5e1;
+  --text-muted:#94a3b8;
+}
+
 header[data-testid=stHeader],footer,#MainMenu{display:none}
+
+html,body,[data-testid="stAppViewContainer"]{
+  font-family:"Plus Jakarta Sans","Noto Sans TC",-apple-system,BlinkMacSystemFont,"Microsoft JhengHei",sans-serif!important;
+  font-size:16px;
+  color:var(--text-main);
+  -webkit-font-smoothing:antialiased;
+}
+
 .stApp{
   background:
-    radial-gradient(ellipse 85% 55% at 12% 0%, rgba(251,191,36,.11), transparent 58%),
-    radial-gradient(ellipse 75% 50% at 88% 8%, rgba(139,92,246,.16), transparent 60%),
-    linear-gradient(165deg,#07070c 0%,#0d0c16 48%,#131022 100%);
+    radial-gradient(ellipse 75% 48% at 10% -6%, rgba(255,200,61,.13), transparent 58%),
+    radial-gradient(ellipse 68% 52% at 92% 4%, rgba(124,58,237,.18), transparent 60%),
+    radial-gradient(ellipse 60% 45% at 50% 105%, rgba(14,165,233,.11), transparent 60%),
+    linear-gradient(168deg,#05060b 0%,#0b0a14 46%,#110e1e 100%);
   background-attachment:fixed;
-  color:#f4f3fa;
+  color:var(--text-main);
 }
+
 .block-container{padding:0!important;max-width:100%!important;overflow-x:hidden}
+
+/* 自訂優雅暗黑細捲軸 */
+::-webkit-scrollbar{width:7px;height:7px}
+::-webkit-scrollbar-track{background:rgba(15,13,24,.65);border-radius:999px}
+::-webkit-scrollbar-thumb{background:linear-gradient(180deg,rgba(255,200,61,.45),rgba(139,92,246,.55));border-radius:999px}
+::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,rgba(255,200,61,.75),rgba(139,92,246,.85))}
+
+/* 頂部毛玻璃導覽列 */
 .st-key-nav{
-  background:linear-gradient(90deg,rgba(10,10,16,.94) 0%,rgba(19,16,32,.94) 100%);
-  backdrop-filter:blur(14px);
-  -webkit-backdrop-filter:blur(14px);
-  padding:0 1.6rem!important;min-height:68px;display:flex;flex-direction:column;justify-content:center;
-  border-bottom:1px solid rgba(255,200,61,.18);
-  box-shadow:0 8px 32px rgba(0,0,0,.55);
+  position:sticky;top:0;z-index:99;
+  background:linear-gradient(90deg,rgba(8,8,14,.92) 0%,rgba(18,15,31,.92) 55%,rgba(12,11,22,.94) 100%);
+  backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+  padding:.35rem 1.8rem!important;min-height:72px;display:flex;flex-direction:column;justify-content:center;
+  border-bottom:1px solid rgba(255,200,61,.22);
+  box-shadow:0 12px 36px rgba(0,0,0,.62),inset 0 -1px 0 rgba(255,255,255,.04);
 }
 .st-key-nav [data-testid=stHorizontalBlock]{align-items:center!important;gap:1rem}
-.st-key-nav [data-testid=stColumn]{display:flex;align-items:center;min-height:68px}
+.st-key-nav [data-testid=stColumn]{display:flex;align-items:center;min-height:64px}
 .st-key-nav [data-testid=stColumn]:last-child{justify-content:flex-end}
 .st-key-nav [data-testid=stColumn]>div{width:100%}
 .st-key-nav [data-testid=stElementContainer],.st-key-nav [data-testid=stMarkdownContainer]{margin:0!important;padding:0!important}
 .st-key-nav [data-testid=stMarkdownContainer]{display:flex;align-items:center}
 .st-key-nav h1{
-  background:linear-gradient(90deg,#ffe07d 0%,#FFC83D 55%,#f59e0b 100%);
+  background:linear-gradient(95deg,#fff3c4 0%,#FFC83D 48%,#f59e0b 100%);
   -webkit-background-clip:text;-webkit-text-fill-color:transparent;
-  font-size:1.38rem;font-weight:900;letter-spacing:.06em;margin:0!important;padding:0!important;line-height:1.4!important;
+  font-size:1.42rem;font-weight:900;letter-spacing:.06em;margin:0!important;padding:0!important;line-height:1.35!important;
+  filter:drop-shadow(0 2px 12px rgba(255,200,61,.22));
 }
-.st-key-body{padding:1rem 1.35rem 1.5rem}
+
+/* 全站 segmented_control 膠囊切換列（導覽 / 週期 / 探探模式） */
+[data-testid="stButtonGroup"]{
+  background:rgba(13,11,22,.82)!important;
+  border:1px solid rgba(255,255,255,.11)!important;
+  border-radius:14px!important;
+  padding:4px!important;
+  gap:4px!important;
+  box-shadow:inset 0 2px 8px rgba(0,0,0,.45)!important;
+}
+[data-testid="stButtonGroup"] button{
+  background:transparent!important;
+  color:#cbd5e1!important;
+  border:1px solid transparent!important;
+  border-radius:10px!important;
+  font-weight:800!important;
+  font-size:.95rem!important;
+  padding:.38rem .92rem!important;
+  transition:all .18s ease!important;
+}
+[data-testid="stButtonGroup"] button:hover{
+  background:rgba(255,255,255,.07)!important;
+  color:#ffffff!important;
+}
+[data-testid="stButtonGroup"] button[kind="segmented_controlActive"],
+[data-testid="stButtonGroup"] button[aria-pressed="true"]{
+  background:linear-gradient(135deg,#f59e0b 0%,#FFC83D 100%)!important;
+  color:#110d1b!important;
+  border-color:rgba(255,235,160,.65)!important;
+  box-shadow:0 4px 16px rgba(255,200,61,.32)!important;
+}
+[data-testid="stButtonGroup"] button[kind="segmented_controlActive"] p,
+[data-testid="stButtonGroup"] button[aria-pressed="true"] p{
+  color:#110d1b!important;
+  font-weight:900!important;
+}
+
+.st-key-body{padding:1.15rem 1.55rem 2rem;max-width:1680px;margin:0 auto}
+
+/* 主圖表與深色毛玻璃卡片 */
 .st-key-chart_card,.st-key-chart_card_s,.st-key-chart_card_fx{
-  background:linear-gradient(180deg,#09090f 0%,#050508 100%);
-  border:1px solid rgba(255,255,255,.08);
-  border-radius:20px;padding:.85rem 1.05rem .65rem;
-  box-shadow:0 16px 40px rgba(0,0,0,.55),0 0 0 1px rgba(255,200,61,.05);
+  background:linear-gradient(180deg,rgba(12,12,20,.97) 0%,rgba(5,5,10,.99) 100%);
+  border:1px solid rgba(255,255,255,.09);
+  border-top:1px solid rgba(255,200,61,.26);
+  border-radius:22px;padding:1rem 1.2rem .8rem;
+  box-shadow:0 20px 50px rgba(0,0,0,.62),0 0 0 1px rgba(255,200,61,.05);
+  transition:border-color .22s ease,box-shadow .22s ease;
+}
+.st-key-chart_card:hover,.st-key-chart_card_s:hover,.st-key-chart_card_fx:hover{
+  border-color:rgba(255,200,61,.28);
+  box-shadow:0 24px 56px rgba(0,0,0,.7),0 0 28px rgba(255,200,61,.07);
 }
 .st-key-flow_card,.st-key-fx_flow_card,.st-key-ir_card,.st-key-us_mkt_card,.st-key-strat_card,.st-key-trade_card,.st-key-vote_card,.st-key-tantan_card{
-  background:linear-gradient(180deg,rgba(24,20,36,.94) 0%,rgba(16,13,26,.96) 100%);
-  backdrop-filter:blur(12px);
-  -webkit-backdrop-filter:blur(12px);
-  border:1px solid rgba(255,255,255,.08);
-  border-top:1px solid rgba(255,200,61,.22);
-  border-radius:20px;padding:1.15rem 1.45rem;color:#ffffff;
-  box-shadow:0 16px 42px rgba(0,0,0,.5);
+  background:linear-gradient(180deg,rgba(25,21,40,.92) 0%,rgba(14,12,24,.96) 100%);
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  border:1px solid rgba(255,255,255,.09);
+  border-top:1px solid rgba(255,200,61,.3);
+  border-radius:22px;padding:1.3rem 1.6rem;color:#ffffff;
+  box-shadow:0 20px 48px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);
 }
-.st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe,.st-key-flow_card iframe,.st-key-fx_flow_card iframe,.st-key-vote_card iframe{border-radius:14px;display:block}
+.st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe,.st-key-flow_card iframe,.st-key-fx_flow_card iframe,.st-key-vote_card iframe{
+  border-radius:14px;display:block;width:100%!important;
+}
 
-/* 標題與副標題高對比顯示 */
-.ttl{color:#fff;font-size:1.1rem;font-weight:800}.ttl span{color:#d0cde0;font-size:.88rem;margin-left:.45rem;font-weight:600}
-.fl-h{color:#fff;font-size:1.18rem;font-weight:800;margin-bottom:.5rem}
-.fl-h small{color:#e2dff0!important;font-weight:500;margin-left:.6rem;font-size:.92rem}
+/* 標題與副標題層級 */
+.ttl{color:#ffffff;font-size:1.32rem;font-weight:900;letter-spacing:.02em;line-height:1.4}
+.ttl span{
+  color:#cbd5e1;font-size:.92rem;margin-left:.55rem;font-weight:700;
+  background:rgba(255,255,255,.07);padding:3px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.1);
+  font-family:"JetBrains Mono",monospace;vertical-align:middle;
+}
+.fl-h{color:#ffffff;font-size:1.42rem;font-weight:900;margin-bottom:.65rem;letter-spacing:.02em;line-height:1.45}
+.fl-h small{color:#cbd5e1!important;font-weight:500;margin-left:.65rem;font-size:.98rem}
 
-/* 強制深色卡片內所有表單標籤為亮金粗體 */
+/* 表單標籤亮金粗體 */
 .st-key-vote_card [data-testid=stWidgetLabel],
 .st-key-vote_card [data-testid=stWidgetLabel] p,
 .st-key-vote_card label p,
@@ -717,22 +831,17 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
 .st-key-ir_card label p,
 .st-key-tantan_card [data-testid=stWidgetLabel] p,
 .st-key-tantan_card label p{
-  color:#FFC83D!important;
-  font-size:.98rem!important;
-  font-weight:800!important;
-  opacity:1!important;
+  color:#FFC83D!important;font-size:.98rem!important;font-weight:800!important;opacity:1!important;
 }
 
-/* 數字輸入框、文字輸入框與下拉選單：徹底鎖定深色底＋純白粗體字 */
+/* 輸入框與下拉選單深度暗黑化 */
 .st-key-vote_card [data-baseweb=input],
 .st-key-vote_card [data-baseweb=base-input],
 .st-key-strat_card [data-baseweb=input],
 .st-key-strat_card [data-baseweb=base-input],
 .st-key-vote_card [data-testid=stNumberInputContainer],
 .st-key-strat_card [data-testid=stNumberInputContainer]{
-  background-color:#282138!important;
-  border:1px solid #584b78!important;
-  border-radius:8px!important;
+  background-color:#201a32!important;border:1px solid rgba(167,139,250,.35)!important;border-radius:10px!important;
 }
 .st-key-vote_card [data-testid="stSelectbox"] [data-baseweb="select"],
 .st-key-strat_card [data-testid="stSelectbox"] [data-baseweb="select"],
@@ -746,10 +855,7 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
 .st-key-strat_card [data-baseweb="select"] > div,
 .st-key-ir_card [data-baseweb="select"] > div,
 .st-key-tantan_card [data-baseweb="select"] > div{
-  background-color:#282138!important;
-  border:1px solid #584b78!important;
-  border-radius:8px!important;
-  color:#ffffff!important;
+  background-color:#201a32!important;border:1px solid rgba(167,139,250,.35)!important;border-radius:10px!important;color:#ffffff!important;
 }
 .st-key-vote_card [data-baseweb="select"] span,
 .st-key-vote_card [data-baseweb="select"] div,
@@ -759,165 +865,264 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
 .st-key-ir_card [data-baseweb="select"] div,
 .st-key-tantan_card [data-baseweb="select"] span,
 .st-key-tantan_card [data-baseweb="select"] div{
-  color:#ffffff!important;
-  -webkit-text-fill-color:#ffffff!important;
-  font-weight:800!important;
+  color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;font-weight:800!important;
 }
 .st-key-vote_card [data-baseweb="select"] svg,
 .st-key-strat_card [data-baseweb="select"] svg,
 .st-key-ir_card [data-baseweb="select"] svg,
-.st-key-tantan_card [data-baseweb="select"] svg{
-  fill:#FFC83D!important;
-}
-div[data-baseweb="popover"] ul[role="listbox"]{
-  background-color:#1e1927!important;
-  border:1px solid #584b78!important;
-}
-div[data-baseweb="popover"] li[role="option"]{
-  background-color:#1e1927!important;
-  color:#ffffff!important;
-  font-weight:700!important;
-}
+.st-key-tantan_card [data-baseweb="select"] svg{fill:#FFC83D!important}
+div[data-baseweb="popover"] ul[role="listbox"]{background-color:#181426!important;border:1px solid rgba(255,200,61,.32)!important;border-radius:12px!important}
+div[data-baseweb="popover"] li[role="option"]{background-color:#181426!important;color:#ffffff!important;font-weight:700!important}
 div[data-baseweb="popover"] li[role="option"]:hover,
-div[data-baseweb="popover"] li[role="option"][aria-selected="true"]{
-  background-color:#352c4a!important;
-  color:#FFC83D!important;
-}
-.st-key-vote_card input,
-.st-key-strat_card input{
-  background-color:transparent!important;
-  color:#ffffff!important;
-  -webkit-text-fill-color:#ffffff!important;
-  caret-color:#FFC83D!important;
-  font-weight:800!important;
-  font-size:1rem!important;
-  opacity:1!important;
+div[data-baseweb="popover"] li[role="option"][aria-selected="true"]{background-color:#2c2444!important;color:#FFC83D!important}
+.st-key-vote_card input,.st-key-strat_card input{
+  background-color:transparent!important;color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;
+  caret-color:#FFC83D!important;font-weight:800!important;font-size:1rem!important;opacity:1!important;
 }
 .st-key-vote_card button[data-testid=stNumberInputStepUp],
 .st-key-vote_card button[data-testid=stNumberInputStepDown],
 .st-key-strat_card button[data-testid=stNumberInputStepUp],
 .st-key-strat_card button[data-testid=stNumberInputStepDown]{
-  background-color:#352c4a!important;
-  color:#ffffff!important;
-  border-color:#584b78!important;
+  background-color:#2d2444!important;color:#ffffff!important;border-color:rgba(167,139,250,.35)!important;
 }
 .st-key-vote_card button[data-testid=stNumberInputStepUp] svg,
 .st-key-vote_card button[data-testid=stNumberInputStepDown] svg,
 .st-key-strat_card button[data-testid=stNumberInputStepUp] svg,
-.st-key-strat_card button[data-testid=stNumberInputStepDown] svg{
-  fill:#ffffff!important;
-}
+.st-key-strat_card button[data-testid=stNumberInputStepDown] svg{fill:#ffffff!important}
 .st-key-vote_card button[data-testid=stNumberInputStepUp]:hover,
 .st-key-vote_card button[data-testid=stNumberInputStepDown]:hover,
 .st-key-strat_card button[data-testid=stNumberInputStepUp]:hover,
-.st-key-strat_card button[data-testid=stNumberInputStepDown]:hover{
-  background-color:#4b3f66!important;
-  color:#FFC83D!important;
-}
+.st-key-strat_card button[data-testid=stNumberInputStepDown]:hover{background-color:#423663!important;color:#FFC83D!important}
 
-/* Expander 摺疊列標題與邊框高對比 */
+/* Expander 摺疊列高級感邊框與圓角 */
 .st-key-vote_card [data-testid=stExpander],
 .st-key-strat_card [data-testid=stExpander],
 .st-key-tantan_card [data-testid=stExpander]{
-  background:#1e1927!important;
-  border:1px solid #4b3f66!important;
-  border-radius:12px!important;
+  background:linear-gradient(180deg,rgba(30,24,48,.85) 0%,rgba(20,16,34,.92) 100%)!important;
+  border:1px solid rgba(255,255,255,.11)!important;
+  border-radius:14px!important;
+  margin-bottom:10px!important;
+  transition:border-color .18s ease!important;
+}
+.st-key-vote_card [data-testid=stExpander]:hover,
+.st-key-strat_card [data-testid=stExpander]:hover,
+.st-key-tantan_card [data-testid=stExpander]:hover{
+  border-color:rgba(255,200,61,.35)!important;
 }
 .st-key-vote_card [data-testid=stExpander] summary p,
 .st-key-strat_card [data-testid=stExpander] summary p,
 .st-key-tantan_card [data-testid=stExpander] summary p{
-  color:#ffffff!important;
-  font-size:.98rem!important;
-  font-weight:700!important;
+  color:#ffffff!important;font-size:1.06rem!important;font-weight:800!important;line-height:1.5!important;
 }
 .st-key-vote_card [data-testid=stExpander] summary svg,
 .st-key-strat_card [data-testid=stExpander] summary svg,
-.st-key-tantan_card [data-testid=stExpander] summary svg{
-  fill:#FFC83D!important;
-  color:#FFC83D!important;
-}
+.st-key-tantan_card [data-testid=stExpander] summary svg{fill:#FFC83D!important;color:#FFC83D!important}
 
-/* Caption 狀態小字與提示框放大提亮 */
+/* Caption 與深色融合提示框（stAlert） */
 .st-key-vote_card [data-testid=stCaptionContainer],
 .st-key-vote_card [data-testid=stCaptionContainer] p,
 .st-key-strat_card [data-testid=stCaptionContainer],
 .st-key-strat_card [data-testid=stCaptionContainer] p,
 .st-key-ir_card [data-testid=stCaptionContainer] p,
 .st-key-tantan_card [data-testid=stCaptionContainer] p{
-  color:#f1f5f9!important;
-  font-size:.94rem!important;
-  font-weight:600!important;
+  color:#e2e8f0!important;font-size:.98rem!important;font-weight:600!important;
 }
-[data-testid=stAlert] p{
-  font-size:1rem!important;
-  font-weight:700!important;
+[data-testid="stAlert"]{
+  background:rgba(24,22,42,.88)!important;
+  border:1px solid rgba(96,165,250,.38)!important;
+  border-left:4px solid #FFC83D!important;
+  border-radius:14px!important;
+  color:#f8fafc!important;
+  box-shadow:0 8px 24px rgba(0,0,0,.35)!important;
+}
+[data-testid="stAlert"] p,[data-testid="stAlert"] li{
+  color:#f8fafc!important;font-size:1.05rem!important;font-weight:700!important;line-height:1.65!important;
 }
 
-div[data-testid=stMetric]{background:#1e1927;border:1px solid #352c47;border-radius:12px;padding:.55rem .85rem}
-div[data-testid=stMetric] label p{color:#e2dff0!important;font-weight:700!important;font-size:.92rem!important}
-div[data-testid=stMetricValue]{color:#fff!important;font-weight:800!important}
+/* KPI 指標卡（stMetric） */
+div[data-testid=stMetric]{
+  background:linear-gradient(160deg,rgba(32,27,52,.92) 0%,rgba(20,17,34,.96) 100%);
+  border:1px solid rgba(255,255,255,.09);
+  border-left:3px solid rgba(255,200,61,.75);
+  border-radius:14px;padding:.75rem 1rem;
+  box-shadow:0 8px 22px rgba(0,0,0,.35);
+  transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease;
+}
+div[data-testid=stMetric]:hover{
+  transform:translateY(-2px);
+  border-color:rgba(255,200,61,.35);
+  box-shadow:0 12px 28px rgba(0,0,0,.48);
+}
+div[data-testid=stMetric] label p{color:#cbd5e1!important;font-weight:700!important;font-size:.92rem!important;letter-spacing:.02em}
+div[data-testid=stMetricValue]{
+  color:#ffffff!important;font-weight:900!important;
+  font-family:"JetBrains Mono","Plus Jakarta Sans",sans-serif!important;
+  font-variant-numeric:tabular-nums!important;
+}
 
-/* 美股四大指數與台積電 ADR 快照字卡（紅漲綠跌） */
-.snap-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:8px}
-@media(max-width:900px){.snap-grid{grid-template-columns:repeat(2,1fr)}}
-.snap-card{background:#1e1927;border:1px solid #352c47;border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:4px}
-.snap-lbl{color:#e2dff0;font-weight:700;font-size:.92rem}
-.snap-val{color:#ffffff;font-weight:800;font-size:1.55rem;line-height:1.2}
-.snap-chg{font-weight:800;font-size:.92rem;display:flex;align-items:center;gap:4px}
+/* 美股四大指數與台積電 ADR 快照字卡 */
+.snap-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:8px}
+@media(max-width:960px){.snap-grid{grid-template-columns:repeat(2,1fr)}}
+.snap-card{
+  background:linear-gradient(165deg,rgba(33,28,53,.92) 0%,rgba(19,16,32,.96) 100%);
+  border:1px solid rgba(255,255,255,.09);border-top:2px solid rgba(255,200,61,.35);
+  border-radius:15px;padding:15px 18px;display:flex;flex-direction:column;gap:6px;
+  box-shadow:0 10px 26px rgba(0,0,0,.38);
+  transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease;
+}
+.snap-card:hover{transform:translateY(-3px);border-color:rgba(255,200,61,.55);box-shadow:0 16px 34px rgba(0,0,0,.55)}
+.snap-lbl{color:#e2dff0;font-weight:800;font-size:1rem}
+.snap-val{
+  color:#ffffff;font-weight:900;font-size:1.78rem;line-height:1.18;
+  font-family:"JetBrains Mono","Plus Jakarta Sans",sans-serif;font-variant-numeric:tabular-nums;
+}
+.snap-chg{font-weight:800;font-size:1rem;display:flex;align-items:center;gap:4px;font-family:"JetBrains Mono",sans-serif;font-variant-numeric:tabular-nums}
 
-/* 法說會列表與標籤樣式 */
-.news-item{background:#1e1927;border:1px solid #352c47;border-radius:10px;padding:10px 14px;margin-bottom:8px;display:flex;flex-direction:column;gap:4px}
-.news-item a{color:#60a5fa;font-weight:800;font-size:1rem;text-decoration:none}
-.news-item a:hover{text-decoration:underline;color:#93c5fd}
-.news-meta{font-size:.85rem;color:#cbd5e1;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.badge{background:#312645;color:#FFC83D;padding:2px 8px;border-radius:6px;font-weight:700;font-size:.8rem;border:1px solid rgba(255,200,61,.4)}
-.badge-hot{background:#4a1d2e;color:#ff6b7a;padding:2px 8px;border-radius:6px;font-weight:800;font-size:.8rem;border:1px solid rgba(255,77,90,.55)}
-.badge-ir{background:#1d354a;color:#38bdf8;padding:2px 8px;border-radius:6px;font-weight:800;font-size:.8rem;border:1px solid rgba(56,189,248,.5)}
-.ir-scroll{max-height:420px;overflow-y:auto;padding-right:4px}
+/* 法說會列表與質感標籤 */
+.news-item{
+  background:linear-gradient(90deg,rgba(30,25,48,.88) 0%,rgba(20,17,34,.92) 100%);
+  border:1px solid rgba(255,255,255,.08);border-left:3px solid #38bdf8;
+  border-radius:13px;padding:14px 18px;margin-bottom:10px;display:flex;flex-direction:column;gap:7px;
+  transition:transform .18s ease,border-color .18s ease,background .18s ease,box-shadow .18s ease;
+}
+.news-item:hover{
+  transform:translateX(3px);
+  border-color:rgba(255,200,61,.4);
+  background:linear-gradient(90deg,rgba(40,33,64,.95) 0%,rgba(24,20,40,.96) 100%);
+  box-shadow:0 10px 24px rgba(0,0,0,.42);
+}
+.news-item a{color:#93c5fd;font-weight:800;font-size:1.12rem;line-height:1.55;text-decoration:none}
+.news-item a:hover{text-decoration:underline;color:#fde68a}
+.news-meta{font-size:.96rem;color:#cbd5e1;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.badge{background:rgba(255,200,61,.12);color:#FFC83D;padding:3px 10px;border-radius:8px;font-weight:800;font-size:.88rem;border:1px solid rgba(255,200,61,.38)}
+.badge-hot{background:rgba(255,77,90,.16);color:#ff808b;padding:3px 10px;border-radius:8px;font-weight:800;font-size:.88rem;border:1px solid rgba(255,77,90,.48)}
+.badge-ir{background:rgba(56,189,248,.14);color:#7dd3fc;padding:3px 10px;border-radius:8px;font-weight:800;font-size:.88rem;border:1px solid rgba(56,189,248,.45)}
+.ir-scroll{max-height:460px;overflow-y:auto;padding-right:6px}
 
-/* 儀表板資訊層級：提高閱讀尺寸、保留深色高對比 */
-html,body,[data-testid="stAppViewContainer"]{font-size:16px}
-.ttl{font-size:1.28rem;line-height:1.45}
-.ttl span{font-size:1rem}
-.fl-h{font-size:1.38rem;line-height:1.45}
-.fl-h small{font-size:1rem}
-.news-item{padding:13px 16px;gap:7px}
-.news-item a{font-size:1.12rem;line-height:1.55}
-.news-meta{font-size:.96rem;gap:12px}
-.badge,.badge-hot,.badge-ir{font-size:.88rem;padding:3px 9px}
-.snap-grid{gap:14px}
-.snap-card{padding:13px 16px}
-.snap-lbl{font-size:1rem}
-.snap-val{font-size:1.7rem}
-.snap-chg{font-size:1rem}
-.st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe{width:100%!important}
-/* 探探專屬隔離樣式（僅作用於 tantan_card 與其專屬按鈕） */
-.tt-shell{max-width:860px;margin:0 auto;background:linear-gradient(180deg,#201930 0%,#161122 100%);border:1px solid rgba(255,200,61,.24);border-radius:20px;overflow:hidden;box-shadow:0 18px 44px rgba(0,0,0,.55)}
+/* 探探專屬旗艦閱讀排版（高質感大字體研究報告風格） */
+.tt-shell{
+  max-width:940px;margin:0 auto;
+  background:linear-gradient(180deg,rgba(31,25,48,.96) 0%,rgba(17,14,28,.98) 100%);
+  border:1px solid rgba(255,200,61,.26);
+  border-radius:22px;overflow:hidden;
+  box-shadow:0 24px 60px rgba(0,0,0,.62),0 0 36px rgba(139,92,246,.08);
+}
 .tt-thumb-wrap{position:relative;width:100%;aspect-ratio:16/9;background:#000;overflow:hidden}
 .tt-thumb-wrap img{width:100%;height:100%;object-fit:cover;display:block}
-.tt-dur{position:absolute;right:14px;bottom:12px;background:rgba(9,9,14,.9);color:#FFC83D;padding:4px 11px;border-radius:8px;font-weight:900;font-size:.92rem;border:1px solid rgba(255,200,61,.45)}
-.tt-body{padding:18px 22px}
-.tt-title{font-size:1.36rem;font-weight:900;color:#fff;line-height:1.45;margin:6px 0 10px;letter-spacing:.01em}
-.tt-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.94rem;color:#cbd5e1;margin-bottom:12px}
-.tt-preview{background:#110d1a;border:1px solid #352b4d;border-radius:14px;padding:14px 17px;font-size:1.04rem;line-height:1.78;color:#eae7f5;white-space:pre-line;max-height:260px;overflow-y:auto}
-.tt-section{background:linear-gradient(180deg,#161122 0%,#110d1b 100%);border:1px solid rgba(255,200,61,.22);border-radius:14px;padding:16px 20px;margin-top:12px;line-height:1.88;font-size:1.12rem;color:#f8fafc;box-shadow:0 8px 24px rgba(0,0,0,.35)}
-.tt-section h4{margin:0 0 10px;color:#FFC83D;font-size:1.18rem;font-weight:900;letter-spacing:.02em;border-bottom:1px solid rgba(255,255,255,.08);padding-bottom:6px}
-.tt-section li{margin-bottom:8px}
-.tt-detail-row{margin-top:10px;padding-top:10px;border-top:1px dashed rgba(255,255,255,.12);line-height:1.85;font-size:1.1rem}
-.tt-one-liner{background:linear-gradient(90deg,rgba(255,200,61,.22),rgba(255,77,90,.16));border-left:5px solid #FFC83D;border-radius:12px;padding:15px 18px;font-size:1.22rem;font-weight:900;color:#fff;margin-top:12px;line-height:1.62;box-shadow:0 6px 20px rgba(255,200,61,.1)}
-.st-key-tantan_card [data-testid="stButton"] button,.st-key-tantan_card [data-testid="stLinkButton"] a{background:#282138!important;color:#ffffff!important;border:1px solid #584b78!important;border-radius:10px!important;font-weight:800!important}
+.tt-thumb-wrap::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(180deg,transparent 62%,rgba(17,14,28,.88) 100%);
+}
+.tt-dur{
+  position:absolute;right:16px;bottom:14px;z-index:2;
+  background:rgba(9,9,15,.92);color:#FFC83D;padding:5px 13px;border-radius:9px;
+  font-weight:900;font-size:.98rem;font-family:"JetBrains Mono",monospace;
+  border:1px solid rgba(255,200,61,.5);box-shadow:0 4px 14px rgba(0,0,0,.6);
+}
+.tt-body{padding:22px 26px}
+.tt-title{font-size:1.52rem;font-weight:900;color:#ffffff;line-height:1.45;margin:8px 0 12px;letter-spacing:.015em}
+.tt-meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:.98rem;color:#cbd5e1;margin-bottom:14px}
+.tt-preview{
+  background:rgba(12,10,20,.88);border:1px solid rgba(167,139,250,.25);border-radius:15px;
+  padding:16px 20px;font-size:1.08rem;line-height:1.82;color:#e8e4f5;
+  white-space:pre-line;max-height:280px;overflow-y:auto;
+}
+
+/* 探探 Gemini 深度報告區塊（大字體、高呼吸感） */
+.tt-one-liner{
+  background:linear-gradient(100deg,rgba(255,200,61,.22) 0%,rgba(255,77,90,.14) 55%,rgba(139,92,246,.16) 100%);
+  border:1px solid rgba(255,200,61,.38);border-left:6px solid #FFC83D;
+  border-radius:16px;padding:18px 22px;margin-top:14px;
+  font-size:1.34rem;font-weight:900;color:#ffffff;line-height:1.68;letter-spacing:.015em;
+  box-shadow:0 12px 30px rgba(0,0,0,.38);
+}
+.tt-stance{
+  margin-top:12px;padding:14px 20px;border-radius:14px;
+  background:rgba(56,189,248,.11);border:1px solid rgba(56,189,248,.38);
+  color:#e0f2fe;font-size:1.16rem;font-weight:800;line-height:1.65;
+}
+.tt-stance b{color:#7dd3fc;margin-right:6px}
+.tt-section{
+  background:linear-gradient(180deg,rgba(22,18,36,.95) 0%,rgba(14,11,24,.97) 100%);
+  border:1px solid rgba(255,255,255,.1);border-top:2px solid rgba(255,200,61,.32);
+  border-radius:18px;padding:20px 24px;margin-top:14px;
+  line-height:1.95;font-size:1.22rem;color:#f8fafc;
+  box-shadow:0 14px 34px rgba(0,0,0,.42);
+}
+.tt-section h4{
+  margin:0 0 14px;color:#FFC83D;font-size:1.32rem;font-weight:900;letter-spacing:.025em;
+  border-bottom:1px solid rgba(255,200,61,.2);padding-bottom:9px;
+}
+.tt-arg-item{
+  background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.07);
+  border-left:4px solid rgba(255,200,61,.8);
+  border-radius:13px;padding:14px 18px;margin-bottom:13px;
+  font-size:1.22rem;line-height:1.95;color:#f8fafc;
+}
+.tt-arg-item:last-child{margin-bottom:0}
+.tt-arg-num{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:28px;height:28px;border-radius:8px;margin-right:10px;vertical-align:text-top;
+  background:linear-gradient(135deg,#f59e0b,#FFC83D);color:#140f20;
+  font-size:.96rem;font-weight:900;font-family:"JetBrains Mono",monospace;
+}
+.tt-data-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+@media(max-width:780px){.tt-data-grid{grid-template-columns:1fr}}
+.tt-data-chip{
+  background:rgba(139,92,246,.1);border:1px solid rgba(167,139,250,.32);
+  border-radius:12px;padding:13px 16px;font-size:1.14rem;line-height:1.72;color:#f1f5f9;font-weight:600;
+}
+.tt-detail-card{
+  background:rgba(255,255,255,.032);border:1px solid rgba(255,255,255,.08);
+  border-radius:14px;padding:15px 19px;margin-top:12px;
+  font-size:1.22rem;line-height:1.95;color:#f8fafc;
+}
+.tt-detail-card:first-of-type{margin-top:0}
+.tt-detail-card.c-gold{border-left:4px solid #FFC83D}
+.tt-detail-card.c-blue{border-left:4px solid #38bdf8}
+.tt-detail-card.c-red{border-left:4px solid #ff5c6c}
+.tt-detail-lbl{display:block;font-size:1.16rem;font-weight:900;margin-bottom:6px;letter-spacing:.02em}
+.tt-check-item{
+  background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.28);border-left:4px solid #22c55e;
+  border-radius:12px;padding:12px 16px;margin-bottom:10px;
+  font-size:1.18rem;line-height:1.82;color:#ecfdf5;font-weight:600;
+}
+.tt-check-item:last-child{margin-bottom:0}
+
+/* 探探專屬按鈕 */
+.st-key-tantan_card [data-testid="stButton"] button,.st-key-tantan_card [data-testid="stLinkButton"] a{
+  background:linear-gradient(180deg,#2a2240 0%,#201933 100%)!important;
+  color:#ffffff!important;border:1px solid rgba(167,139,250,.4)!important;
+  border-radius:12px!important;font-weight:800!important;font-size:1.02rem!important;
+  padding:.58rem 1rem!important;transition:all .18s ease!important;
+}
 .st-key-tantan_card [data-testid="stButton"] button p,.st-key-tantan_card [data-testid="stLinkButton"] a p{color:#ffffff!important;font-weight:800!important}
-.st-key-tantan_card [data-testid="stButton"] button:hover,.st-key-tantan_card [data-testid="stLinkButton"] a:hover{background:#352c4a!important;border-color:#FFC83D!important;color:#FFC83D!important}
+.st-key-tantan_card [data-testid="stButton"] button:hover,.st-key-tantan_card [data-testid="stLinkButton"] a:hover{
+  background:linear-gradient(180deg,#372c54 0%,#292042 100%)!important;
+  border-color:#FFC83D!important;color:#FFC83D!important;transform:translateY(-1px)!important;
+  box-shadow:0 8px 20px rgba(0,0,0,.4)!important;
+}
 .st-key-tantan_card [data-testid="stButton"] button:hover p,.st-key-tantan_card [data-testid="stLinkButton"] a:hover p{color:#FFC83D!important}
-.st-key-tantan_card .st-key-tt_btn_pass button{background:#241e33!important;color:#cbd5e1!important;border:1.5px solid #4c3e6b!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
+.st-key-tantan_card .st-key-tt_btn_pass button{
+  background:linear-gradient(180deg,#262038 0%,#1b1629 100%)!important;color:#cbd5e1!important;
+  border:1.5px solid #4c3e6b!important;border-radius:14px!important;font-weight:800!important;font-size:1.1rem!important;padding:.75rem 1.1rem!important;
+}
 .st-key-tantan_card .st-key-tt_btn_pass button p{color:#cbd5e1!important}
 .st-key-tantan_card .st-key-tt_btn_pass button:hover{border-color:#22c55e!important;color:#86efac!important}
 .st-key-tantan_card .st-key-tt_btn_pass button:hover p{color:#86efac!important}
-.st-key-tantan_card .st-key-tt_btn_like button{background:linear-gradient(135deg,#dc2626,#ff4d5a)!important;color:#fff!important;border:none!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
+.st-key-tantan_card .st-key-tt_btn_like button{
+  background:linear-gradient(135deg,#e11d48 0%,#ff4d5a 100%)!important;color:#fff!important;
+  border:none!important;border-radius:14px!important;font-weight:900!important;font-size:1.1rem!important;padding:.75rem 1.1rem!important;
+  box-shadow:0 8px 24px rgba(255,77,90,.35)!important;
+}
 .st-key-tantan_card .st-key-tt_btn_like button p{color:#fff!important}
-.st-key-tantan_card .st-key-tt_btn_like button:hover{filter:brightness(1.12)}
-.st-key-tantan_card .st-key-tt_btn_fav button{background:linear-gradient(135deg,#d97706,#FFC83D)!important;color:#15111c!important;border:none!important;border-radius:12px!important;font-weight:900!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
-.st-key-tantan_card .st-key-tt_btn_fav button p,.st-key-tantan_card .st-key-tt_btn_fav button:hover p{color:#15111c!important}
+.st-key-tantan_card .st-key-tt_btn_like button:hover{filter:brightness(1.1);transform:translateY(-2px)!important}
+.st-key-tantan_card .st-key-tt_btn_fav button{
+  background:linear-gradient(135deg,#f59e0b 0%,#FFC83D 100%)!important;color:#140f20!important;
+  border:none!important;border-radius:14px!important;font-weight:900!important;font-size:1.1rem!important;padding:.75rem 1.1rem!important;
+  box-shadow:0 8px 24px rgba(255,200,61,.32)!important;
+}
+.st-key-tantan_card .st-key-tt_btn_fav button p,.st-key-tantan_card .st-key-tt_btn_fav button:hover p{color:#140f20!important}
 </style>""", unsafe_allow_html=True)
 
 # ───────────────────────── 基礎資料與交易日曆模組 ─────────────────────────
@@ -2516,47 +2721,36 @@ def _tag_pos_cls(i, total=10):
     return "pos-c"
 
 FL_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-body{margin:0;background:transparent;color:#e8e6ee;font-family:-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif;overflow:hidden}
-.fl-h{color:#fff;font-size:.98rem;font-weight:800;margin-bottom:.3rem}
-.fl-h small{color:#d8d4e8;font-weight:500;margin-left:.5rem}
-.fl{display:grid;grid-template-columns:68px 175px 1fr 250px;gap:18px;align-items:center;padding:6px 0;border-top:1px solid #2a2433}
-.fl.has-bal{padding-top:26px}
-.fl .nm{font-weight:700;color:#fff;white-space:nowrap}
-.fl .lt{font-size:1.12rem;font-weight:800;white-space:nowrap}
+body{margin:0;background:transparent;color:#f1f5f9;font-family:"Plus Jakarta Sans","Noto Sans TC",-apple-system,"Microsoft JhengHei",sans-serif;overflow:hidden;font-variant-numeric:tabular-nums}
+.fl-h{color:#fff;font-size:1.06rem;font-weight:900;margin-bottom:.38rem;letter-spacing:.02em}
+.fl-h small{color:#cbd5e1;font-weight:500;margin-left:.55rem;font-size:.86rem}
+.fl{display:grid;grid-template-columns:72px 180px 1fr 256px;gap:18px;align-items:center;padding:7px 0;border-top:1px solid rgba(255,255,255,.08)}
+.fl.has-bal{padding-top:27px}
+.fl .nm{font-weight:800;color:#fff;white-space:nowrap;letter-spacing:.03em}
+.fl .lt{font-size:1.16rem;font-weight:900;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .fl .lt-wrap{display:inline-flex;flex-direction:column;align-items:center;line-height:1.15}
-.fl .lt-sub{font-size:.78rem;font-weight:800;margin-bottom:2px;white-space:nowrap}
-.fl .sm{font-size:.98rem;color:#d0cde0}
+.fl .lt-sub{font-size:.8rem;font-weight:800;margin-bottom:2px;white-space:nowrap}
+.fl .sm{font-size:.98rem;color:#cbd5e1}
 .fl .sm .row{display:flex;gap:20px;white-space:nowrap}
-.fl .sm b{font-weight:700;font-size:1.02rem}
-.bars{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;height:42px}
-.bars>div{position:relative;display:flex;flex-direction:column;cursor:pointer;border-radius:3px}
-.bars>div.hi{background:rgba(255,255,255,.10)}
+.fl .sm b{font-weight:800;font-size:1.04rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.bars{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;height:44px}
+.bars>div{position:relative;display:flex;flex-direction:column;cursor:pointer;border-radius:4px;transition:background .12s}
+.bars>div.hi{background:rgba(255,200,61,.12)}
 .bars .u,.bars .d{flex:1;display:flex}
 .bars .u{align-items:flex-end}.bars .d{align-items:flex-start}
-.bars i{display:block;width:100%;border-radius:2px}
+.bars i{display:block;width:100%;border-radius:3px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .bal-tag{
-  display:none;
-  position:absolute;
-  bottom:100%;
-  margin-bottom:4px;
-  white-space:nowrap;
-  background:#261f35;
-  border:1px solid rgba(255,200,61,.75);
-  color:#FFC83D;
-  font-size:.73rem;
-  font-weight:800;
-  padding:1px 8px;
-  border-radius:5px;
-  pointer-events:none;
-  z-index:6;
-  box-shadow:0 2px 8px rgba(0,0,0,.55);
+  display:none;position:absolute;bottom:100%;margin-bottom:5px;white-space:nowrap;
+  background:rgba(20,16,34,.96);border:1px solid rgba(255,200,61,.8);color:#FFC83D;
+  font-size:.75rem;font-weight:800;padding:2px 9px;border-radius:6px;pointer-events:none;z-index:6;
+  box-shadow:0 4px 12px rgba(0,0,0,.65);
 }
 .bal-tag.show{display:block}
 .bal-tag.pos-l{left:0}
 .bal-tag.pos-c{left:50%;transform:translateX(-50%)}
 .bal-tag.pos-r{right:0}
-.dates{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;color:#b8b4c9;font-size:.72rem;text-align:center}
-.dates div{cursor:pointer;border-radius:3px}.dates div.hi{color:#fff;background:rgba(255,255,255,.10)}
+.dates{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;color:#94a3b8;font-size:.75rem;font-weight:700;text-align:center}
+.dates div{cursor:pointer;border-radius:4px;padding:1px 0}.dates div.hi{color:#FFC83D;background:rgba(255,200,61,.14)}
 </style></head><body>
 """
 
@@ -3414,7 +3608,7 @@ def _esc(val) -> str:
 
 def _build_long_video_prompt(v: dict) -> str:
     ch_hint = f"\n【原片章節參考】\n{v.get('preview_text', '')}\n" if bool(v.get("has_chapters")) else ""
-    return f"""請以「台股與總經實戰交易員」的視角，讀取以下這部長影片的實際內容並做深度濃縮：
+    return f"""請以「資深台股、美股與總經實戰量化交易員」的視角，對以下這部長影片做**深度研究報告等級**的完整解析：
 
 - 頻道：{v.get('channel', '')}
 - 標題：{v.get('title', '')}
@@ -3423,12 +3617,14 @@ def _build_long_video_prompt(v: dict) -> str:
 {ch_hint}
 【嚴格輸出要求】
 1. 嚴格依據影片實際內容整理，切勿看標題腦補。
-2. **一句話核心結論**：45 字內點破整支影片最有價值的交易觀點。
-3. **主要論述與因果邏輯**：條列 3～5 個重點，保留講者提到的具體數據水位（匯率、殖利率、均線、法人籌碼或營收數字）。
-4. **交易延伸細節**：
-   - 提及的台美股標的、ETF 或產業供應鏈與多空邏輯
-   - 可落地的交易策略、進出場節奏、倉位或風控心法
-   - 講者提醒的反面情境與潛在風險"""
+2. **核心結論與多空立場**：80 字內點破整支影片核心觀點，並明確標出講者對短線／中長線的多空立場。
+3. **深度主要論述（4～6 點）**：每點請拆解完整因果鏈（背景現象 → 傳導機制 → 市場影響），務必保留講者提到的具體數據水位、時間點與比率。
+4. **關鍵數據與價位速查表**：獨立列出所有重要點位、殖利率、匯率、均線、籌碼或財報數字。
+5. **交易延伸細節**：
+   - 提及的台美股個股、ETF、指數與上下游供應鏈多空邏輯
+   - 可落地的交易策略、進出場觸發條件、倉位與槓桿節奏、交易心法
+   - 講者提醒的反面情境、論點失效警戒線與散戶盲點
+6. **本週可追蹤觀察清單**：列出 2～3 個盤中可直接驗證的指標或事件。"""
 
 
 def _render_long_video_copy_bar(v: dict):
@@ -3581,23 +3777,41 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
         st.error("請先在 Streamlit Secrets 設定 `GEMINI_API_KEY`。")
         return None
     client = _genai.Client(api_key=api_key)
-    prompt = f"""請以「專業台股與總經實戰交易員」的視角，深度解析這部 YouTube 影片《{v['title']}》的完整論述脈絡。
-參考大綱：{v.get('preview_text', '')[:1200]}
+    prompt = f"""請以「資深台股、美股與總經實戰量化交易員」的視角，對這部 YouTube 影片《{v['title']}》做**深度研究報告等級**的完整解析。
+參考大綱／章節：{v.get('preview_text', '')[:1500]}
 
-請嚴格輸出 JSON（不要額外廢話，所有欄位請寫得紮實、具體、有深度，切勿籠統帶過）：
+【撰寫標準】
+- 嚴禁空泛概括或只看標題臆測，必須忠實還原影片內講者的邏輯推演、舉例與實證數據。
+- 每個論述點請寫足 90～150 字，清楚交代「背景現象 → 因果傳導機制 → 對盤勢或資金面的實質影響」。
+- 所有提及的數字、價位、日期、指標水位（如殖利率、匯率、均線、EPS、本益比、外資期貨空單、融資維持率等）務必精準保留。
+
+請嚴格輸出 JSON（不要額外廢話）：
 {{
-  "one_liner": "一句話點破這支影片最核心的結論、市場判讀與交易價值（65字內）",
+  "one_liner": "一句話直指這支影片最核心的市場結論與交易價值（80字內，精準有力）",
+  "market_stance": "講者整體多空立場與時間維度判讀（例如：短線震盪偏保守／中長線多頭未破，並簡述核心依據，60字內）",
   "core_arguments": [
-    "主要論述 1【標題/主題】：完整拆解因果鏈與底層結構變化，必須保留講者提到的具體數據水位、時間點或比率",
-    "主要論述 2【標題/主題】：...",
-    "主要論述 3【標題/主題】：...",
-    "主要論述 4【標題/主題】：..."
+    "【論述主題 1】完整展開因果鏈、底層結構變化與講者推論過程，保留所有具體數據與時間點（90～150字）",
+    "【論述主題 2】...",
+    "【論述主題 3】...",
+    "【論述主題 4】...",
+    "【論述主題 5】..."
+  ],
+  "key_data_points": [
+    "關鍵數據／價位／事件 1（例如：關鍵水位、財報數字、政策時間點或籌碼門檻）",
+    "關鍵數據／價位／事件 2",
+    "關鍵數據／價位／事件 3",
+    "關鍵數據／價位／事件 4"
   ],
   "trading_details": {{
-    "targets_and_sectors": "詳細列出影片提及的具體台股/美股個股、ETF、指數或上下游供應鏈，並說明講者對各族群的多空看法與理由（若無個股請明確說明）",
-    "strategy_and_mindset": "拆解可落地的交易策略、進出場條件、關鍵支撐/壓力點位、資金配置／槓桿節奏，以及講者強調的交易心法",
-    "risks_and_counterpoints": "詳述講者警示的潛在風險、反面情境（若數據或走勢不如預期會如何演變），以及投資人最容易踩雷的盲點"
-  }}
+    "targets_and_sectors": "詳盡盤點影片提及的台美股個股、ETF（如正2/大盤型/債券型）、指數與上下游產業供應鏈，說明講者對各族群看多或看空的具體邏輯、受惠與受害對比（若全片無個股請明確註明，120～220字）",
+    "strategy_and_mindset": "具體拆解可落地的操作策略：進出場觸發條件、關鍵支撐／壓力區間、資金控管與槓桿加減碼節奏，以及講者強調的紀律與交易心法（120～220字）",
+    "risks_and_counterpoints": "深度拆解講者警示的潛在風險、反面劇本（若關鍵數據或走勢不如預期會如何演變）、論點失效的警戒訊號，以及投資人最容易忽略的盲點（120～220字）"
+  }},
+  "actionable_checklist": [
+    "本週／盤中可直接追蹤驗證的觀察項目 1（含觀察指標與判斷方向）",
+    "本週／盤中可直接追蹤驗證的觀察項目 2",
+    "本週／盤中可直接追蹤驗證的觀察項目 3"
+  ]
 }}"""
     primary_model = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
     model_candidates = [primary_model]
@@ -3617,7 +3831,7 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
                         _genai_types.Part(text=prompt),
                     ]
                 ),
-                config=_genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2),
+                config=_genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.25),
             )
             break
         except Exception as e_try:
@@ -3643,7 +3857,7 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
                     item["ai_analysis"] = parsed
                     break
 
-        _gh_mutate_db(_mutate, f"Instant AI summary {v['video_id']}")
+        _gh_mutate_db(_mutate, f"Instant deep AI summary {v['video_id']}")
         return parsed
     except Exception as e:
         st.error(f"即時解析失敗：{e}")
@@ -3663,35 +3877,79 @@ def _render_analysis_blocks(v: dict, pool: str, key_suffix: str):
             parsed = None
 
     if not parsed:
-        st.info("⏳ 此影片尚未完成背景濃縮（等待整點排程自動補齊，或點擊下方立即解析）。")
-        if st.button("⚡ 不等整點，立即解析", key=f"inst_{key_suffix}", use_container_width=True):
-            with st.spinner("正在呼叫 Gemini 深度拆解影片論述…"):
+        st.info("⏳ 此影片尚未完成背景濃縮（等待整點排程自動補齊，或點擊下方立即執行新版深度解析）。")
+        if st.button("⚡ 不等整點，立即深度解析", key=f"inst_{key_suffix}", use_container_width=True):
+            with st.spinner("正在呼叫 Gemini 產出深度研究報告級解析…"):
                 res = _analyze_now_in_app(v, pool)
                 if res:
                     v["summary_status"], v["ai_analysis"] = "ready", res
+                    for item in st.session_state.get("tt_tracked" if pool == "tracked" else "tt_discovery", []):
+                        if item.get("video_id") == v["video_id"]:
+                            item["summary_status"], item["ai_analysis"] = "ready", res
+                            break
                     st.rerun(scope="fragment")
         return
 
     st.markdown(f'<div class="tt-one-liner">💡 {_esc(parsed.get("one_liner", ""))}</div>', unsafe_allow_html=True)
+
+    stance = str(parsed.get("market_stance") or "").strip()
+    if stance:
+        st.markdown(f'<div class="tt-stance">🧭 <b>多空立場與週期判讀：</b>{_esc(stance)}</div>', unsafe_allow_html=True)
+
     args = parsed.get("core_arguments", [])
     if args:
-        li_html = "".join(f"<li>{_esc(a)}</li>" for a in args)
+        arg_cards = "".join(
+            f'<div class="tt-arg-item"><span class="tt-arg-num">{i:02d}</span>{_esc(a)}</div>'
+            for i, a in enumerate(args, 1)
+        )
         st.markdown(
-            f'<div class="tt-section"><h4>📌 主要論述與因果邏輯</h4>'
-            f'<ul style="margin:0;padding-left:1.2rem">{li_html}</ul></div>',
+            f'<div class="tt-section"><h4>📌 深度主要論述與因果推演</h4>{arg_cards}</div>',
             unsafe_allow_html=True,
         )
+
+    kdp = parsed.get("key_data_points", [])
+    if kdp:
+        chips_html = "".join(f'<div class="tt-data-chip">📊 {_esc(x)}</div>' for x in kdp if str(x).strip())
+        if chips_html:
+            st.markdown(
+                f'<div class="tt-section"><h4>📈 關鍵數據、價位與事件速查</h4>'
+                f'<div class="tt-data-grid">{chips_html}</div></div>',
+                unsafe_allow_html=True,
+            )
 
     td = parsed.get("trading_details", {})
     if td:
         st.markdown(
-            f'<div class="tt-section"><h4>🎯 交易延伸細節</h4>'
-            f'<div class="tt-detail-row" style="margin-top:0;padding-top:0;border-top:none"><b style="color:#FFC83D">• 標的與產業鏈：</b>{_esc(td.get("targets_and_sectors", "—"))}</div>'
-            f'<div class="tt-detail-row"><b style="color:#38bdf8">• 交易策略與心法：</b>{_esc(td.get("strategy_and_mindset", "—"))}</div>'
-            f'<div class="tt-detail-row"><b style="color:#ff7b86">• 風險與反面情境：</b>{_esc(td.get("risks_and_counterpoints", "—"))}</div>'
+            f'<div class="tt-section"><h4>🎯 實戰交易延伸細節</h4>'
+            f'<div class="tt-detail-card c-gold"><span class="tt-detail-lbl" style="color:#FFC83D">🏢 標的、ETF 與產業供應鏈</span>{_esc(td.get("targets_and_sectors", "—"))}</div>'
+            f'<div class="tt-detail-card c-blue"><span class="tt-detail-lbl" style="color:#38bdf8">📐 交易策略、節奏與操作心法</span>{_esc(td.get("strategy_and_mindset", "—"))}</div>'
+            f'<div class="tt-detail-card c-red"><span class="tt-detail-lbl" style="color:#ff7b86">⚠️ 風險警戒、反面劇本與盲點</span>{_esc(td.get("risks_and_counterpoints", "—"))}</div>'
             f'</div>',
             unsafe_allow_html=True,
         )
+
+    chk = parsed.get("actionable_checklist", [])
+    if chk:
+        chk_html = "".join(f'<div class="tt-check-item">✅ {_esc(c)}</div>' for c in chk if str(c).strip())
+        if chk_html:
+            st.markdown(
+                f'<div class="tt-section"><h4>🧭 本週／盤中實戰追蹤清單</h4>{chk_html}</div>',
+                unsafe_allow_html=True,
+            )
+
+    st.markdown("<div style='height:0.45rem'></div>", unsafe_allow_html=True)
+    re_col1, re_col2 = st.columns([2.2, 4.8], vertical_alignment="center")
+    if re_col1.button("🔄 以新版深度模式重新解析", key=f"redeep_{key_suffix}", use_container_width=True):
+        with st.spinner("正在呼叫 Gemini 以新版研究報告模式重新深度解析…"):
+            res = _analyze_now_in_app(v, pool)
+            if res:
+                v["summary_status"], v["ai_analysis"] = "ready", res
+                for item in st.session_state.get("tt_tracked" if pool == "tracked" else "tt_discovery", []):
+                    if item.get("video_id") == v["video_id"]:
+                        item["summary_status"], item["ai_analysis"] = "ready", res
+                        break
+                st.rerun(scope="fragment")
+    re_col2.caption("若此片為舊版精簡摘要，可按左側按鈕立刻升級為含數據速查與實戰清單的完整深度解析。")
 
     with st.expander("▶ 頁內直接觀看原片", expanded=False):
         st.video(v["url"])
@@ -3923,7 +4181,7 @@ def _tantan_fragment():
                 st.session_state["tt_expanded_vid"] = v["video_id"]
                 st.rerun(scope="fragment")
         else:
-            _, mid, _ = st.columns([0.8, 6.4, 0.8])
+            _, mid, _ = st.columns([0.25, 7.5, 0.25])
             with mid:
                 _render_analysis_blocks(v, "tracked", f"tr_{v['video_id']}")
                 st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
