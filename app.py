@@ -12,7 +12,7 @@ if "--worker" in sys.argv:
 
         TZ_TW = timezone(timedelta(hours=8))
         HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
         DATA_BRANCH, DB_PATH = "data", "tantan_db.json"
         MIN_DUR, MAX_AI_DUR, MIN_SUBS = 300, 3600, 3000
         EMA_DECAY, EMA_CAP, EMA_PRUNE, MAX_DYN_KW = 2.0 / 3.0, 20.0, 1.2, 15
@@ -3560,17 +3560,39 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
     "risks_and_counterpoints": "反面情境與潛在風險"
   }}
 }}"""
+    primary_model = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    model_candidates = [primary_model]
+    for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
+        if m_cand not in model_candidates:
+            model_candidates.append(m_cand)
+
+    resp = None
+    last_err = None
+    for m_name in model_candidates:
+        try:
+            resp = client.models.generate_content(
+                model=m_name,
+                contents=_genai_types.Content(
+                    parts=[
+                        _genai_types.Part(file_data=_genai_types.FileData(file_uri=v["url"])),
+                        _genai_types.Part(text=prompt),
+                    ]
+                ),
+                config=_genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2),
+            )
+            break
+        except Exception as e_try:
+            last_err = e_try
+            if "404" in str(e_try) or "NOT_FOUND" in str(e_try):
+                continue
+            st.error(f"即時解析失敗：{e_try}")
+            return None
+
+    if resp is None:
+        st.error(f"即時解析失敗：{last_err}")
+        return None
+
     try:
-        resp = client.models.generate_content(
-            model=_get_secret("GEMINI_MODEL", "gemini-2.5-flash"),
-            contents=_genai_types.Content(
-                parts=[
-                    _genai_types.Part(file_data=_genai_types.FileData(file_uri=v["url"])),
-                    _genai_types.Part(text=prompt),
-                ]
-            ),
-            config=_genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2),
-        )
         raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
         parsed = json.loads(raw)
 
