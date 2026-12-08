@@ -218,36 +218,64 @@ if "--worker" in sys.argv:
             if not gemini_key:
                 return None
             client = genai.Client(api_key=gemini_key)
-            prompt = f"""請以「專業台股與總經實戰交易員」的視角，直接解析這部 YouTube 影片《{title}》的實際內容。
+            prompt = f"""請以「資深台股、美股與總經實戰量化交易員」的視角，對這部 YouTube 影片《{title}》做**深度研究報告等級**的完整解析。
 參考章節／大綱線索（供核對結構用）：
-{hint[:800]}
+{hint[:1500]}
+
+【撰寫標準】
+- 嚴禁空泛概括或只看標題臆測，必須忠實還原影片內講者的邏輯推演、舉例與實證數據。
+- 每個論述點請寫足 90～150 字，清楚交代「背景現象 → 因果傳導機制 → 對盤勢或資金面的實質影響」。
+- 所有提及的數字、價位、日期、指標水位（如殖利率、匯率、均線、EPS、本益比、外資期貨空單、融資維持率等）務必精準保留。
 
 請嚴格輸出 JSON（不要額外廢話）：
 {{
-  "one_liner": "一句話點破這支影片最核心的結論與交易價值（45字內）",
+  "one_liner": "一句話直指這支影片最核心的市場結論與交易價值（80字內，精準有力）",
+  "market_stance": "講者整體多空立場與時間維度判讀（例如：短線震盪偏保守／中長線多頭未破，並簡述核心依據，60字內）",
   "core_arguments": [
-    "主要論述 1：拆解因果鏈與底層結構變化，必須保留講者提到的具體數據水位",
-    "主要論述 2：...",
-    "主要論述 3：..."
+    "【論述主題 1】完整展開因果鏈、底層結構變化與講者推論過程，保留所有具體數據與時間點（90～150字）",
+    "【論述主題 2】...",
+    "【論述主題 3】...",
+    "【論述主題 4】...",
+    "【論述主題 5】..."
+  ],
+  "key_data_points": [
+    "關鍵數據／價位／事件 1（例如：關鍵水位、財報數字、政策時間點或籌碼門檻）",
+    "關鍵數據／價位／事件 2",
+    "關鍵數據／價位／事件 3",
+    "關鍵數據／價位／事件 4"
   ],
   "trading_details": {{
-    "targets_and_sectors": "影片中提及的具體台股/美股標的、ETF 或產業供應鏈與多空邏輯（無個股請註明）",
-    "strategy_and_mindset": "可落地的交易策略、進出場節奏、資金控管或風控心法",
-    "risks_and_counterpoints": "講者警示的風險、反面情境，或投資人容易忽略的盲點"
-  }}
+    "targets_and_sectors": "詳盡盤點影片提及的台美股個股、ETF（如正2/大盤型/債券型）、指數與上下游產業供應鏈，說明講者對各族群看多或看空的具體邏輯、受惠與受害對比（若全片無個股請明確註明，120～220字）",
+    "strategy_and_mindset": "具體拆解可落地的操作策略：進出場觸發條件、關鍵支撐／壓力區間、資金控管與槓桿加減碼節奏，以及講者強調的紀律與交易心法（120～220字）",
+    "risks_and_counterpoints": "深度拆解講者警示的潛在風險、反面劇本（若關鍵數據或走勢不如預期會如何演變）、論點失效的警戒訊號，以及投資人最容易忽略的盲點（120～220字）"
+  }},
+  "actionable_checklist": [
+    "本週／盤中可直接追蹤驗證的觀察項目 1（含觀察指標與判斷方向）",
+    "本週／盤中可直接追蹤驗證的觀察項目 2",
+    "本週／盤中可直接追蹤驗證的觀察項目 3"
+  ]
 }}"""
-            try:
-                resp = client.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=types.Content(parts=[types.Part(file_data=types.FileData(file_uri=url)), types.Part(text=prompt)]),
-                    config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2),
-                )
-                raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
-                parsed = json.loads(raw)
-                return parsed if ("one_liner" in parsed and "core_arguments" in parsed) else None
-            except Exception as e:
-                print(f"[Warn] Gemini failed {url}: {e}")
-                return None
+            candidates = [GEMINI_MODEL]
+            for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
+                if m_cand not in candidates:
+                    candidates.append(m_cand)
+            for m_name in candidates:
+                try:
+                    resp = client.models.generate_content(
+                        model=m_name,
+                        contents=types.Content(parts=[types.Part(file_data=types.FileData(file_uri=url)), types.Part(text=prompt)]),
+                        config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.25),
+                    )
+                    raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
+                    parsed = json.loads(raw)
+                    return parsed if ("one_liner" in parsed and "core_arguments" in parsed) else None
+                except Exception as e:
+                    if "404" in str(e) or "NOT_FOUND" in str(e):
+                        print(f"[Warn] Model {m_name} not found, trying fallback...")
+                        continue
+                    print(f"[Warn] Gemini failed {url} ({m_name}): {e}")
+                    return None
+            return None
 
         def match_tw50(title):
             for code, aliases in TW50.items():
@@ -651,31 +679,204 @@ TW50_CONSTITUENTS = {
     "3661": ["世芯-KY", "世芯"],
 }
 
-# ───────────────────────── 全域樣式（高對比字體） ─────────────────────────
+# ───────────────────────── 全域樣式（霧面碳黑 × 內斂香檳金 機構級終端） ─────────────────────────
 st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
+:root{
+  --bg:#090a0e;
+  --surface:#121318;
+  --surface-2:#17181f;
+  --surface-3:#1c1e26;
+  --border:rgba(255,255,255,.085);
+  --border-strong:rgba(255,255,255,.14);
+  --gold:#e0b85c;
+  --gold-bright:#f0cf7d;
+  --gold-soft:rgba(224,184,92,.12);
+  --gold-border:rgba(224,184,92,.36);
+  --up:#ef4454;
+  --dn:#22c55e;
+  --cyan:#38bdf8;
+  --text:#f3f4f6;
+  --sub:#b8bec9;
+  --muted:#7d8594;
+}
+
 header[data-testid=stHeader],footer,#MainMenu{display:none}
-.stApp{background:linear-gradient(135deg,#f8c8e6 0%,#dcb8fb 52%,#b9a6f7 100%);background-attachment:fixed}
+
+html,body,[data-testid="stAppViewContainer"]{
+  font-family:"Plus Jakarta Sans","Noto Sans TC",-apple-system,BlinkMacSystemFont,"Microsoft JhengHei",sans-serif!important;
+  font-size:16px;
+  color:var(--text);
+  -webkit-font-smoothing:antialiased;
+}
+
+.stApp{
+  background:#090a0e!important;
+  color:var(--text);
+}
+
 .block-container{padding:0!important;max-width:100%!important;overflow-x:hidden}
-.st-key-nav{background:#0b0b0e;padding:0 1.5rem!important;min-height:64px;display:flex;flex-direction:column;justify-content:center;
-  border-bottom:1px solid #26262d;box-shadow:0 4px 24px rgba(60,20,100,.35)}
+
+/* 細緻暗黑捲軸 */
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:#0d0e13}
+::-webkit-scrollbar-thumb{background:#2a2d38;border-radius:999px}
+::-webkit-scrollbar-thumb:hover{background:rgba(224,184,92,.55)}
+
+/* 頂部霧面吸頂導覽列 */
+.st-key-nav{
+  position:sticky;top:0;z-index:99;
+  background:rgba(11,12,16,.94);
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  padding:.35rem 1.8rem!important;min-height:66px;display:flex;flex-direction:column;justify-content:center;
+  border-bottom:1px solid var(--border);
+  box-shadow:0 6px 24px rgba(0,0,0,.45);
+}
 .st-key-nav [data-testid=stHorizontalBlock]{align-items:center!important;gap:1rem}
-.st-key-nav [data-testid=stColumn]{display:flex;align-items:center;min-height:64px}
+.st-key-nav [data-testid=stColumn]{display:flex;align-items:center;min-height:58px}
 .st-key-nav [data-testid=stColumn]:last-child{justify-content:flex-end}
 .st-key-nav [data-testid=stColumn]>div{width:100%}
 .st-key-nav [data-testid=stElementContainer],.st-key-nav [data-testid=stMarkdownContainer]{margin:0!important;padding:0!important}
 .st-key-nav [data-testid=stMarkdownContainer]{display:flex;align-items:center}
-.st-key-nav h1{color:#FFC83D;font-size:1.35rem;font-weight:800;letter-spacing:.05em;margin:0!important;padding:0!important;line-height:1.4!important}
-.st-key-body{padding:.8rem 1.2rem 1.2rem}
-.st-key-chart_card,.st-key-chart_card_s,.st-key-chart_card_fx{background:#000;border-radius:18px;padding:.8rem 1rem .6rem;box-shadow:0 10px 30px rgba(70,30,120,.3)}
-.st-key-flow_card,.st-key-fx_flow_card,.st-key-ir_card,.st-key-us_mkt_card,.st-key-strat_card,.st-key-trade_card,.st-key-vote_card,.st-key-tantan_card{background:#15111c;border-radius:18px;padding:1rem 1.3rem;color:#ffffff;box-shadow:0 10px 30px rgba(70,30,120,.25)}
-.st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe,.st-key-flow_card iframe,.st-key-fx_flow_card iframe,.st-key-vote_card iframe{border-radius:12px;display:block}
+.brand-wrap{display:flex;flex-direction:column;gap:1px}
+.brand-title{
+  color:var(--gold-bright);font-size:1.28rem;font-weight:900;letter-spacing:.04em;line-height:1.25;
+}
+.brand-sub{
+  color:var(--muted);font-size:.68rem;font-weight:700;letter-spacing:.14em;
+  font-family:"JetBrains Mono",monospace;text-transform:uppercase;
+}
 
-/* 標題與副標題高對比顯示 */
-.ttl{color:#fff;font-size:1.1rem;font-weight:800}.ttl span{color:#d0cde0;font-size:.88rem;margin-left:.45rem;font-weight:600}
-.fl-h{color:#fff;font-size:1.18rem;font-weight:800;margin-bottom:.5rem}
-.fl-h small{color:#e2dff0!important;font-weight:500;margin-left:.6rem;font-size:.92rem}
+/* 全站 segmented_control 霧面膠囊切換列 */
+[data-testid="stButtonGroup"]{
+  background:#111217!important;
+  border:1px solid var(--border-strong)!important;
+  border-radius:11px!important;
+  padding:3px!important;
+  gap:3px!important;
+}
+[data-testid="stButtonGroup"] button{
+  background:transparent!important;
+  color:#a8b0be!important;
+  border:1px solid transparent!important;
+  border-radius:8px!important;
+  font-weight:700!important;
+  font-size:.92rem!important;
+  padding:.34rem .88rem!important;
+  transition:all .15s ease!important;
+}
+[data-testid="stButtonGroup"] button:hover{
+  background:rgba(255,255,255,.06)!important;
+  color:#ffffff!important;
+}
+[data-testid="stButtonGroup"] button[kind="segmented_controlActive"],
+[data-testid="stButtonGroup"] button[aria-pressed="true"]{
+  background:var(--gold)!important;
+  color:#111217!important;
+  border-color:var(--gold)!important;
+  box-shadow:none!important;
+}
+[data-testid="stButtonGroup"] button[kind="segmented_controlActive"] p,
+[data-testid="stButtonGroup"] button[aria-pressed="true"] p{
+  color:#111217!important;
+  font-weight:900!important;
+}
 
-/* 強制深色卡片內所有表單標籤為亮金粗體 */
+.st-key-body{padding:1.15rem 1.6rem 2.2rem;max-width:1660px;margin:0 auto}
+
+/* 霧面碳黑卡片系統（1px 細邊線、克制無光暈） */
+.st-key-chart_card,.st-key-chart_card_s,.st-key-chart_card_fx{
+  background:#0f1014;
+  border:1px solid var(--border);
+  border-radius:16px;padding:1rem 1.25rem .85rem;
+  box-shadow:0 10px 28px rgba(0,0,0,.38);
+}
+.st-key-flow_card,.st-key-fx_flow_card,.st-key-ir_card,.st-key-us_mkt_card,.st-key-strat_card,.st-key-trade_card,.st-key-vote_card,.st-key-tantan_card{
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:16px;padding:1.2rem 1.5rem;color:var(--text);
+  box-shadow:0 10px 28px rgba(0,0,0,.34);
+}
+.st-key-vote_card{padding:.6rem .75rem;background:#0c0d12}
+.st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe,.st-key-flow_card iframe,.st-key-fx_flow_card iframe,.st-key-vote_card iframe{
+  border-radius:10px;display:block;width:100%!important;
+}
+
+/* 標題與即時行情摘要列 */
+.ttl-block{display:flex;flex-direction:column;gap:4px}
+.ttl{color:#ffffff;font-size:1.22rem;font-weight:900;letter-spacing:.02em;line-height:1.3;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ttl span.sym{
+  color:var(--muted);font-size:.86rem;font-weight:700;
+  font-family:"JetBrains Mono",monospace;
+}
+.quote-strip{
+  display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:2px;
+  font-family:"JetBrains Mono","Noto Sans TC",sans-serif;font-variant-numeric:tabular-nums;
+}
+.quote-main{font-size:1.58rem;font-weight:900;color:#ffffff;letter-spacing:-.01em}
+.quote-chg{font-size:1.02rem;font-weight:800}
+.quote-meta{font-size:.88rem;color:var(--muted);font-weight:600}
+.quote-meta b{color:var(--sub);font-weight:700}
+
+.fl-h{color:#ffffff;font-size:1.24rem;font-weight:900;margin-bottom:.55rem;letter-spacing:.02em;line-height:1.4}
+.fl-h small{color:var(--muted)!important;font-weight:500;margin-left:.65rem;font-size:.9rem}
+
+/* 策略頁：一體化 KPI 橫列與狀態條 */
+.kpi-strip-5{
+  display:grid;grid-template-columns:repeat(5,1fr);
+  background:#0f1015;border:1px solid var(--border);border-radius:12px;overflow:hidden;
+  margin:.65rem 0 .75rem;
+}
+.kpi-strip-3{
+  display:grid;grid-template-columns:repeat(3,1fr);
+  background:#0f1015;border:1px solid var(--border);border-radius:12px;overflow:hidden;
+  margin-top:.65rem;
+}
+@media(max-width:980px){.kpi-strip-5{grid-template-columns:repeat(2,1fr)}.kpi-strip-3{grid-template-columns:1fr}}
+.kpi-cell{
+  padding:14px 16px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:4px;
+}
+.kpi-cell:last-child{border-right:none}
+.kpi-cell-lbl{font-size:.84rem;color:var(--muted);font-weight:700}
+.kpi-cell-val{
+  font-size:1.38rem;font-weight:900;color:#ffffff;line-height:1.2;
+  font-family:"JetBrains Mono","Plus Jakarta Sans",sans-serif;font-variant-numeric:tabular-nums;
+}
+.kpi-cell-sub{font-size:.86rem;font-weight:700;color:var(--sub);font-variant-numeric:tabular-nums}
+.kpi-pill{
+  display:inline-flex;align-items:center;padding:2px 9px;border-radius:6px;font-size:.86rem;font-weight:800;width:fit-content;
+}
+.kpi-pill.long{background:rgba(224,184,92,.14);color:var(--gold-bright);border:1px solid var(--gold-border)}
+.kpi-pill.short{background:rgba(56,189,248,.14);color:#7dd3fc;border:1px solid rgba(56,189,248,.38)}
+.kpi-pill.flat{background:rgba(255,255,255,.06);color:#cbd5e1;border:1px solid var(--border-strong)}
+
+.strat-banner{
+  background:rgba(224,184,92,.08);border:1px solid var(--gold-border);border-left:4px solid var(--gold);
+  border-radius:10px;padding:11px 16px;color:#f3e8c8;font-size:1rem;font-weight:800;line-height:1.5;
+}
+.strat-banner b{color:var(--gold-bright)}
+
+/* 策略頁：極簡細線交易紀錄表 */
+.qt-tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:#0e0f14}
+.qt-tbl{width:100%;border-collapse:collapse;font-size:.94rem;font-variant-numeric:tabular-nums}
+.qt-tbl th{
+  background:#15171e;color:var(--muted);font-weight:700;font-size:.84rem;
+  padding:10px 14px;text-align:right;border-bottom:1px solid var(--border);white-space:nowrap;
+}
+.qt-tbl th.l,.qt-tbl td.l{text-align:left}
+.qt-tbl th.c,.qt-tbl td.c{text-align:center}
+.qt-tbl td{
+  padding:10px 14px;text-align:right;border-bottom:1px solid rgba(255,255,255,.05);
+  color:#e5e7eb;font-family:"JetBrains Mono","Noto Sans TC",sans-serif;white-space:nowrap;
+}
+.qt-tbl tr:last-child td{border-bottom:none}
+.qt-tbl tbody tr:hover{background:rgba(255,255,255,.03)}
+.dir-tag{display:inline-block;padding:2px 8px;border-radius:5px;font-size:.8rem;font-weight:800}
+.dir-tag.l{background:rgba(239,68,84,.16);color:#ff7b86;border:1px solid rgba(239,68,84,.35)}
+.dir-tag.s{background:rgba(34,197,94,.16);color:#6ee7a1;border:1px solid rgba(34,197,94,.35)}
+
+/* 表單標籤與輸入框：霧面碳黑高對比 */
 .st-key-vote_card [data-testid=stWidgetLabel],
 .st-key-vote_card [data-testid=stWidgetLabel] p,
 .st-key-vote_card label p,
@@ -686,205 +887,239 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
 .st-key-ir_card label p,
 .st-key-tantan_card [data-testid=stWidgetLabel] p,
 .st-key-tantan_card label p{
-  color:#FFC83D!important;
-  font-size:.98rem!important;
-  font-weight:800!important;
-  opacity:1!important;
+  color:var(--gold-bright)!important;font-size:.92rem!important;font-weight:700!important;opacity:1!important;
 }
 
-/* 數字輸入框、文字輸入框與下拉選單：徹底鎖定深色底＋純白粗體字 */
 .st-key-vote_card [data-baseweb=input],
 .st-key-vote_card [data-baseweb=base-input],
 .st-key-strat_card [data-baseweb=input],
 .st-key-strat_card [data-baseweb=base-input],
 .st-key-vote_card [data-testid=stNumberInputContainer],
 .st-key-strat_card [data-testid=stNumberInputContainer]{
-  background-color:#282138!important;
-  border:1px solid #584b78!important;
-  border-radius:8px!important;
+  background-color:#171920!important;border:1px solid var(--border-strong)!important;border-radius:9px!important;
 }
 .st-key-vote_card [data-testid="stSelectbox"] [data-baseweb="select"],
 .st-key-strat_card [data-testid="stSelectbox"] [data-baseweb="select"],
 .st-key-ir_card [data-testid="stSelectbox"] [data-baseweb="select"],
 .st-key-tantan_card [data-testid="stSelectbox"] [data-baseweb="select"],
-.st-key-vote_card [data-testid="stSelectbox"] [data-baseweb="select"] > div,
-.st-key-strat_card [data-testid="stSelectbox"] [data-baseweb="select"] > div,
-.st-key-ir_card [data-testid="stSelectbox"] [data-baseweb="select"] > div,
-.st-key-tantan_card [data-testid="stSelectbox"] [data-baseweb="select"] > div,
 .st-key-vote_card [data-baseweb="select"] > div,
 .st-key-strat_card [data-baseweb="select"] > div,
 .st-key-ir_card [data-baseweb="select"] > div,
 .st-key-tantan_card [data-baseweb="select"] > div{
-  background-color:#282138!important;
-  border:1px solid #584b78!important;
-  border-radius:8px!important;
-  color:#ffffff!important;
+  background-color:#171920!important;border:1px solid var(--border-strong)!important;border-radius:9px!important;color:#ffffff!important;
 }
-.st-key-vote_card [data-baseweb="select"] span,
-.st-key-vote_card [data-baseweb="select"] div,
-.st-key-strat_card [data-baseweb="select"] span,
-.st-key-strat_card [data-baseweb="select"] div,
-.st-key-ir_card [data-baseweb="select"] span,
-.st-key-ir_card [data-baseweb="select"] div,
-.st-key-tantan_card [data-baseweb="select"] span,
-.st-key-tantan_card [data-baseweb="select"] div{
-  color:#ffffff!important;
-  -webkit-text-fill-color:#ffffff!important;
-  font-weight:800!important;
+.st-key-vote_card [data-baseweb="select"] span,.st-key-vote_card [data-baseweb="select"] div,
+.st-key-strat_card [data-baseweb="select"] span,.st-key-strat_card [data-baseweb="select"] div,
+.st-key-ir_card [data-baseweb="select"] span,.st-key-ir_card [data-baseweb="select"] div,
+.st-key-tantan_card [data-baseweb="select"] span,.st-key-tantan_card [data-baseweb="select"] div{
+  color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;font-weight:700!important;
 }
 .st-key-vote_card [data-baseweb="select"] svg,
 .st-key-strat_card [data-baseweb="select"] svg,
 .st-key-ir_card [data-baseweb="select"] svg,
-.st-key-tantan_card [data-baseweb="select"] svg{
-  fill:#FFC83D!important;
-}
-div[data-baseweb="popover"] ul[role="listbox"]{
-  background-color:#1e1927!important;
-  border:1px solid #584b78!important;
-}
-div[data-baseweb="popover"] li[role="option"]{
-  background-color:#1e1927!important;
-  color:#ffffff!important;
-  font-weight:700!important;
-}
+.st-key-tantan_card [data-baseweb="select"] svg{fill:var(--gold)!important}
+div[data-baseweb="popover"] ul[role="listbox"]{background-color:#15171e!important;border:1px solid var(--border-strong)!important;border-radius:10px!important}
+div[data-baseweb="popover"] li[role="option"]{background-color:#15171e!important;color:#f3f4f6!important;font-weight:600!important}
 div[data-baseweb="popover"] li[role="option"]:hover,
-div[data-baseweb="popover"] li[role="option"][aria-selected="true"]{
-  background-color:#352c4a!important;
-  color:#FFC83D!important;
-}
-.st-key-vote_card input,
-.st-key-strat_card input{
-  background-color:transparent!important;
-  color:#ffffff!important;
-  -webkit-text-fill-color:#ffffff!important;
-  caret-color:#FFC83D!important;
-  font-weight:800!important;
-  font-size:1rem!important;
-  opacity:1!important;
+div[data-baseweb="popover"] li[role="option"][aria-selected="true"]{background-color:#232632!important;color:var(--gold-bright)!important}
+.st-key-vote_card input,.st-key-strat_card input{
+  background-color:transparent!important;color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;
+  caret-color:var(--gold)!important;font-weight:700!important;font-size:.98rem!important;opacity:1!important;
 }
 .st-key-vote_card button[data-testid=stNumberInputStepUp],
 .st-key-vote_card button[data-testid=stNumberInputStepDown],
 .st-key-strat_card button[data-testid=stNumberInputStepUp],
 .st-key-strat_card button[data-testid=stNumberInputStepDown]{
-  background-color:#352c4a!important;
-  color:#ffffff!important;
-  border-color:#584b78!important;
+  background-color:#20232d!important;color:#ffffff!important;border-color:var(--border-strong)!important;
 }
 .st-key-vote_card button[data-testid=stNumberInputStepUp] svg,
 .st-key-vote_card button[data-testid=stNumberInputStepDown] svg,
 .st-key-strat_card button[data-testid=stNumberInputStepUp] svg,
-.st-key-strat_card button[data-testid=stNumberInputStepDown] svg{
-  fill:#ffffff!important;
-}
-.st-key-vote_card button[data-testid=stNumberInputStepUp]:hover,
-.st-key-vote_card button[data-testid=stNumberInputStepDown]:hover,
-.st-key-strat_card button[data-testid=stNumberInputStepUp]:hover,
-.st-key-strat_card button[data-testid=stNumberInputStepDown]:hover{
-  background-color:#4b3f66!important;
-  color:#FFC83D!important;
-}
+.st-key-strat_card button[data-testid=stNumberInputStepDown] svg{fill:#ffffff!important}
 
-/* Expander 摺疊列標題與邊框高對比 */
+/* Expander 霧面細邊線 */
 .st-key-vote_card [data-testid=stExpander],
 .st-key-strat_card [data-testid=stExpander],
 .st-key-tantan_card [data-testid=stExpander]{
-  background:#1e1927!important;
-  border:1px solid #4b3f66!important;
-  border-radius:12px!important;
+  background:#15171e!important;border:1px solid var(--border)!important;border-radius:12px!important;margin-bottom:8px!important;
 }
+.st-key-vote_card [data-testid=stExpander]:hover,
+.st-key-strat_card [data-testid=stExpander]:hover,
+.st-key-tantan_card [data-testid=stExpander]:hover{border-color:var(--gold-border)!important}
 .st-key-vote_card [data-testid=stExpander] summary p,
 .st-key-strat_card [data-testid=stExpander] summary p,
 .st-key-tantan_card [data-testid=stExpander] summary p{
-  color:#ffffff!important;
-  font-size:.98rem!important;
-  font-weight:700!important;
+  color:#f3f4f6!important;font-size:1.02rem!important;font-weight:700!important;
 }
 .st-key-vote_card [data-testid=stExpander] summary svg,
 .st-key-strat_card [data-testid=stExpander] summary svg,
-.st-key-tantan_card [data-testid=stExpander] summary svg{
-  fill:#FFC83D!important;
-  color:#FFC83D!important;
-}
+.st-key-tantan_card [data-testid=stExpander] summary svg{fill:var(--gold)!important;color:var(--gold)!important}
 
-/* Caption 狀態小字與提示框放大提亮 */
-.st-key-vote_card [data-testid=stCaptionContainer],
 .st-key-vote_card [data-testid=stCaptionContainer] p,
-.st-key-strat_card [data-testid=stCaptionContainer],
 .st-key-strat_card [data-testid=stCaptionContainer] p,
 .st-key-ir_card [data-testid=stCaptionContainer] p,
-.st-key-tantan_card [data-testid=stCaptionContainer] p{
-  color:#f1f5f9!important;
-  font-size:.94rem!important;
-  font-weight:600!important;
+.st-key-tantan_card [data-testid=stCaptionContainer] p{color:#9ca3af!important;font-size:.92rem!important;font-weight:500!important}
+
+[data-testid="stAlert"]{
+  background:#15171f!important;border:1px solid var(--border-strong)!important;
+  border-left:4px solid var(--gold)!important;border-radius:11px!important;color:#f3f4f6!important;
 }
-[data-testid=stAlert] p{
-  font-size:1rem!important;
-  font-weight:700!important;
+[data-testid="stAlert"] p,[data-testid="stAlert"] li{color:#f3f4f6!important;font-size:1rem!important;font-weight:600!important;line-height:1.65!important}
+
+/* KPI 指標卡（後台管理用） */
+div[data-testid=stMetric]{
+  background:#161820;border:1px solid var(--border);border-radius:12px;padding:.72rem .95rem;
+}
+div[data-testid=stMetric] label p{color:var(--muted)!important;font-weight:700!important;font-size:.86rem!important}
+div[data-testid=stMetricValue]{
+  color:#ffffff!important;font-weight:800!important;
+  font-family:"JetBrains Mono","Plus Jakarta Sans",sans-serif!important;font-variant-numeric:tabular-nums!important;
 }
 
-div[data-testid=stMetric]{background:#1e1927;border:1px solid #352c47;border-radius:12px;padding:.55rem .85rem}
-div[data-testid=stMetric] label p{color:#e2dff0!important;font-weight:700!important;font-size:.92rem!important}
-div[data-testid=stMetricValue]{color:#fff!important;font-weight:800!important}
+/* 美股四大指數與台積電 ADR 快照字卡 */
+.snap-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:4px}
+@media(max-width:960px){.snap-grid{grid-template-columns:repeat(2,1fr)}}
+.snap-card{
+  background:#161820;border:1px solid var(--border);border-radius:12px;padding:14px 16px;
+  display:flex;flex-direction:column;gap:5px;transition:border-color .15s ease,background .15s ease;
+}
+.snap-card:hover{border-color:var(--gold-border);background:#1a1c26}
+.snap-lbl{color:var(--sub);font-weight:700;font-size:.92rem}
+.snap-val{
+  color:#ffffff;font-weight:900;font-size:1.68rem;line-height:1.18;
+  font-family:"JetBrains Mono","Plus Jakarta Sans",sans-serif;font-variant-numeric:tabular-nums;
+}
+.snap-chg{font-weight:800;font-size:.94rem;font-family:"JetBrains Mono",sans-serif;font-variant-numeric:tabular-nums}
 
-/* 美股四大指數與台積電 ADR 快照字卡（紅漲綠跌） */
-.snap-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:8px}
-@media(max-width:900px){.snap-grid{grid-template-columns:repeat(2,1fr)}}
-.snap-card{background:#1e1927;border:1px solid #352c47;border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:4px}
-.snap-lbl{color:#e2dff0;font-weight:700;font-size:.92rem}
-.snap-val{color:#ffffff;font-weight:800;font-size:1.55rem;line-height:1.2}
-.snap-chg{font-weight:800;font-size:.92rem;display:flex;align-items:center;gap:4px}
+/* 法說會列表（緊湊機構資訊列） */
+.ir-scroll{max-height:440px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;background:#0f1015}
+.news-row{
+  display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.055);
+  transition:background .14s ease;flex-wrap:wrap;
+}
+.news-row:last-child{border-bottom:none}
+.news-row:hover{background:rgba(255,255,255,.035)}
+.news-row a{color:#f3f4f6;font-weight:700;font-size:1.02rem;line-height:1.45;text-decoration:none;flex:1;min-width:240px}
+.news-row a:hover{color:var(--gold-bright);text-decoration:underline}
+.news-time{color:var(--muted);font-size:.86rem;font-family:"JetBrains Mono",monospace;white-space:nowrap}
 
-/* 法說會列表與標籤樣式 */
-.news-item{background:#1e1927;border:1px solid #352c47;border-radius:10px;padding:10px 14px;margin-bottom:8px;display:flex;flex-direction:column;gap:4px}
-.news-item a{color:#60a5fa;font-weight:800;font-size:1rem;text-decoration:none}
-.news-item a:hover{text-decoration:underline;color:#93c5fd}
-.news-meta{font-size:.85rem;color:#cbd5e1;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.badge{background:#312645;color:#FFC83D;padding:2px 8px;border-radius:6px;font-weight:700;font-size:.8rem;border:1px solid rgba(255,200,61,.4)}
-.badge-hot{background:#4a1d2e;color:#ff6b7a;padding:2px 8px;border-radius:6px;font-weight:800;font-size:.8rem;border:1px solid rgba(255,77,90,.55)}
-.badge-ir{background:#1d354a;color:#38bdf8;padding:2px 8px;border-radius:6px;font-weight:800;font-size:.8rem;border:1px solid rgba(56,189,248,.5)}
-.ir-scroll{max-height:420px;overflow-y:auto;padding-right:4px}
+.badge{background:rgba(224,184,92,.12);color:var(--gold-bright);padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid var(--gold-border);white-space:nowrap}
+.badge-hot{background:rgba(239,68,84,.14);color:#ff808b;padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid rgba(239,68,84,.4);white-space:nowrap}
+.badge-ir{background:rgba(56,189,248,.12);color:#7dd3fc;padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid rgba(56,189,248,.35);white-space:nowrap}
+.badge-muted{background:rgba(255,255,255,.06);color:#cbd5e1;padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid var(--border);white-space:nowrap}
 
-/* 儀表板資訊層級：提高閱讀尺寸、保留深色高對比 */
-html,body,[data-testid="stAppViewContainer"]{font-size:16px}
-.ttl{font-size:1.28rem;line-height:1.45}
-.ttl span{font-size:1rem}
-.fl-h{font-size:1.38rem;line-height:1.45}
-.fl-h small{font-size:1rem}
-.news-item{padding:13px 16px;gap:7px}
-.news-item a{font-size:1.12rem;line-height:1.55}
-.news-meta{font-size:.96rem;gap:12px}
-.badge,.badge-hot,.badge-ir{font-size:.88rem;padding:3px 9px}
-.snap-grid{gap:14px}
-.snap-card{padding:13px 16px}
-.snap-lbl{font-size:1rem}
-.snap-val{font-size:1.7rem}
-.snap-chg{font-size:1rem}
-.st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe{width:100%!important}
-/* 探探專屬隔離樣式（僅作用於 tantan_card 與其專屬按鈕） */
-.tt-shell{max-width:780px;margin:0 auto;background:#1b1526;border:1px solid #3c3057;border-radius:18px;overflow:hidden;box-shadow:0 14px 36px rgba(0,0,0,.45)}
+/* 探探專屬：霧面雙欄研究報告排版（大字體、高可讀性） */
+.tt-card{
+  background:#15171e;border:1px solid var(--border);border-radius:16px;overflow:hidden;
+}
 .tt-thumb-wrap{position:relative;width:100%;aspect-ratio:16/9;background:#000;overflow:hidden}
 .tt-thumb-wrap img{width:100%;height:100%;object-fit:cover;display:block}
-.tt-dur{position:absolute;right:12px;bottom:10px;background:rgba(11,11,14,.88);color:#fff;padding:3px 9px;border-radius:7px;font-weight:800;font-size:.86rem;border:1px solid rgba(255,255,255,.2)}
-.tt-body{padding:16px 20px}
-.tt-title{font-size:1.25rem;font-weight:900;color:#fff;line-height:1.45;margin:6px 0 8px}
-.tt-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.9rem;color:#cbd5e1;margin-bottom:10px}
-.tt-preview{background:#120e1a;border:1px solid #312645;border-radius:12px;padding:12px 15px;font-size:.96rem;line-height:1.68;color:#e2dff0;white-space:pre-line;max-height:240px;overflow-y:auto}
-.tt-section{background:#120e1a;border:1px solid #3d3354;border-radius:12px;padding:14px 16px;margin-top:10px;line-height:1.72;font-size:1rem;color:#f1f5f9}
-.tt-section h4{margin:0 0 6px;color:#FFC83D;font-size:1.05rem;font-weight:800}
-.tt-one-liner{background:linear-gradient(90deg,rgba(255,200,61,.16),rgba(255,77,90,.12));border-left:4px solid #FFC83D;border-radius:10px;padding:12px 15px;font-size:1.08rem;font-weight:800;color:#fff;margin-top:10px;line-height:1.55}
-.st-key-tantan_card [data-testid="stButton"] button,.st-key-tantan_card [data-testid="stLinkButton"] a{background:#282138!important;color:#ffffff!important;border:1px solid #584b78!important;border-radius:10px!important;font-weight:800!important}
-.st-key-tantan_card [data-testid="stButton"] button p,.st-key-tantan_card [data-testid="stLinkButton"] a p{color:#ffffff!important;font-weight:800!important}
-.st-key-tantan_card [data-testid="stButton"] button:hover,.st-key-tantan_card [data-testid="stLinkButton"] a:hover{background:#352c4a!important;border-color:#FFC83D!important;color:#FFC83D!important}
-.st-key-tantan_card [data-testid="stButton"] button:hover p,.st-key-tantan_card [data-testid="stLinkButton"] a:hover p{color:#FFC83D!important}
-.st-key-tantan_card .st-key-tt_btn_pass button{background:#241e33!important;color:#cbd5e1!important;border:1.5px solid #4c3e6b!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
-.st-key-tantan_card .st-key-tt_btn_pass button p{color:#cbd5e1!important}
-.st-key-tantan_card .st-key-tt_btn_pass button:hover{border-color:#22c55e!important;color:#86efac!important}
-.st-key-tantan_card .st-key-tt_btn_pass button:hover p{color:#86efac!important}
-.st-key-tantan_card .st-key-tt_btn_like button{background:linear-gradient(135deg,#dc2626,#ff4d5a)!important;color:#fff!important;border:none!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
-.st-key-tantan_card .st-key-tt_btn_like button p{color:#fff!important}
-.st-key-tantan_card .st-key-tt_btn_like button:hover{filter:brightness(1.12)}
-.st-key-tantan_card .st-key-tt_btn_fav button{background:linear-gradient(135deg,#d97706,#FFC83D)!important;color:#15111c!important;border:none!important;border-radius:12px!important;font-weight:900!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
-.st-key-tantan_card .st-key-tt_btn_fav button p,.st-key-tantan_card .st-key-tt_btn_fav button:hover p{color:#15111c!important}
+.tt-dur{
+  position:absolute;right:12px;bottom:10px;
+  background:rgba(9,10,14,.92);color:#ffffff;padding:3px 10px;border-radius:6px;
+  font-weight:800;font-size:.9rem;font-family:"JetBrains Mono",monospace;
+  border:1px solid rgba(255,255,255,.2);
+}
+.tt-card-body{padding:16px 18px}
+.tt-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.88rem;color:var(--muted);margin-bottom:10px}
+.tt-title{font-size:1.34rem;font-weight:900;color:#ffffff;line-height:1.45;margin:4px 0 12px}
+.tt-ch-hdr{font-size:.84rem;color:var(--gold-bright);font-weight:800;letter-spacing:.04em;margin-bottom:6px}
+.tt-preview{
+  background:#0e0f14;border:1px solid var(--border);border-radius:11px;
+  padding:12px 14px;font-size:.98rem;line-height:1.75;color:#d1d5db;
+  white-space:pre-line;max-height:230px;overflow-y:auto;
+}
+
+/* 右欄：Gemini AI 深度研究報告面板（大字體、清爽呼吸感） */
+.tt-report-wrap{
+  background:#15171e;border:1px solid var(--border);border-radius:16px;padding:20px 24px;
+}
+.tt-report-hdr{
+  display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;
+  padding-bottom:14px;margin-bottom:16px;border-bottom:1px solid var(--border);
+}
+.tt-report-title{font-size:1.28rem;font-weight:900;color:#ffffff;letter-spacing:.02em}
+.tt-stance-pill{
+  background:rgba(224,184,92,.12);border:1px solid var(--gold-border);color:var(--gold-bright);
+  padding:5px 13px;border-radius:8px;font-size:.96rem;font-weight:800;
+}
+.tt-one-liner{
+  background:rgba(224,184,92,.09);border:1px solid var(--gold-border);border-left:5px solid var(--gold);
+  border-radius:12px;padding:16px 20px;margin-bottom:18px;
+}
+.tt-one-liner-lbl{
+  font-size:.86rem;font-weight:800;color:var(--gold-bright);letter-spacing:.05em;margin-bottom:6px;
+}
+.tt-one-liner-txt{
+  font-size:1.34rem;font-weight:900;color:#ffffff;line-height:1.65;
+}
+.tt-sub-h{
+  font-size:1.12rem;font-weight:900;color:#e5e7eb;margin:18px 0 10px;letter-spacing:.02em;
+  display:flex;align-items:center;gap:8px;
+}
+.tt-arg-list{display:flex;flex-direction:column;gap:10px}
+.tt-arg-item{
+  background:#101117;border:1px solid var(--border);border-radius:12px;
+  padding:14px 18px;font-size:1.2rem;line-height:1.9;color:#f3f4f6;
+}
+.tt-arg-num{
+  display:inline-block;color:var(--gold-bright);font-weight:900;font-size:1.05rem;
+  font-family:"JetBrains Mono",monospace;margin-right:10px;
+  background:rgba(224,184,92,.14);border:1px solid var(--gold-border);
+  padding:1px 8px;border-radius:6px;vertical-align:baseline;
+}
+.tt-data-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+@media(max-width:780px){.tt-data-grid{grid-template-columns:1fr}}
+.tt-data-chip{
+  background:#101117;border:1px solid var(--border);border-radius:10px;
+  padding:11px 15px;font-size:1.1rem;line-height:1.65;color:#e5e7eb;font-weight:600;
+}
+.tt-detail-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media(max-width:1180px){.tt-detail-grid{grid-template-columns:1fr}}
+.tt-detail-card{
+  background:#101117;border:1px solid var(--border);border-radius:12px;
+  padding:15px 17px;font-size:1.14rem;line-height:1.85;color:#f3f4f6;
+}
+.tt-detail-card.c-gold{border-top:2px solid var(--gold)}
+.tt-detail-card.c-blue{border-top:2px solid var(--cyan)}
+.tt-detail-card.c-red{border-top:2px solid var(--up)}
+.tt-detail-lbl{display:block;font-size:1.06rem;font-weight:900;margin-bottom:8px}
+.tt-check-item{
+  background:#101117;border:1px solid var(--border);border-left:3px solid var(--dn);
+  border-radius:10px;padding:11px 15px;margin-bottom:8px;
+  font-size:1.14rem;line-height:1.78;color:#e5e7eb;font-weight:600;
+}
+.tt-check-item:last-child{margin-bottom:0}
+
+/* 探探專屬按鈕（克制霧面風格） */
+.st-key-tantan_card [data-testid="stButton"] button,.st-key-tantan_card [data-testid="stLinkButton"] a{
+  background:#1b1d26!important;color:#e5e7eb!important;border:1px solid var(--border-strong)!important;
+  border-radius:10px!important;font-weight:700!important;font-size:.96rem!important;
+  padding:.52rem .9rem!important;transition:all .15s ease!important;
+}
+.st-key-tantan_card [data-testid="stButton"] button p,.st-key-tantan_card [data-testid="stLinkButton"] a p{color:#e5e7eb!important;font-weight:700!important}
+.st-key-tantan_card [data-testid="stButton"] button:hover,.st-key-tantan_card [data-testid="stLinkButton"] a:hover{
+  background:#232632!important;border-color:var(--gold-border)!important;color:var(--gold-bright)!important;
+}
+.st-key-tantan_card [data-testid="stButton"] button:hover p,.st-key-tantan_card [data-testid="stLinkButton"] a:hover p{color:var(--gold-bright)!important}
+
+.st-key-tantan_card .st-key-tt_btn_pass button{
+  background:#171920!important;color:#cbd5e1!important;border:1px solid var(--border-strong)!important;border-radius:10px!important;font-weight:700!important;
+}
+.st-key-tantan_card .st-key-tt_btn_pass button:hover{border-color:rgba(239,68,84,.55)!important;color:#ff808b!important}
+.st-key-tantan_card .st-key-tt_btn_pass button:hover p{color:#ff808b!important}
+
+.st-key-tantan_card .st-key-tt_btn_fav button{
+  background:rgba(224,184,92,.14)!important;color:var(--gold-bright)!important;border:1px solid var(--gold-border)!important;border-radius:10px!important;font-weight:800!important;
+}
+.st-key-tantan_card .st-key-tt_btn_fav button p{color:var(--gold-bright)!important}
+.st-key-tantan_card .st-key-tt_btn_fav button:hover{background:rgba(224,184,92,.24)!important}
+
+.st-key-tantan_card .st-key-tt_btn_next button{
+  background:var(--gold)!important;color:#111217!important;border:1px solid var(--gold)!important;border-radius:10px!important;font-weight:900!important;
+}
+.st-key-tantan_card .st-key-tt_btn_next button p,.st-key-tantan_card .st-key-tt_btn_next button:hover p{color:#111217!important;font-weight:900!important}
+.st-key-tantan_card .st-key-tt_btn_next button:hover{filter:brightness(1.06)!important}
 </style>""", unsafe_allow_html=True)
 
 # ───────────────────────── 基礎資料與交易日曆模組 ─────────────────────────
@@ -2450,13 +2685,12 @@ def _render_ir_30d_section():
     items_html = []
     for it in filtered:
         items_html.append(
-            f'<div class="news-item">'
-            f'<a href="{it["url"]}" target="_blank" rel="noopener noreferrer">【{it["code"]} {it["company"]}】{it["title"]} ↗</a>'
-            f'<div class="news-meta">'
+            f'<div class="news-row">'
             f'<span class="badge-ir">0050 法說會</span>'
-            f'<span class="badge">{it.get("source", "財經媒體")}</span>'
-            f'<span>🕒 {it.get("pub_str", "")}</span>'
-            f'</div></div>'
+            f'<span class="badge-muted">{_esc(it.get("source", "財經媒體"))}</span>'
+            f'<span class="news-time">{_esc(it.get("pub_str", ""))}</span>'
+            f'<a href="{_esc(it["url"])}" target="_blank" rel="noopener noreferrer">【{_esc(it["code"])} {_esc(it["company"])}】{_esc(it["title"])} ↗</a>'
+            f'</div>'
         )
     st.markdown(f'<div class="ir-scroll">{"".join(items_html)}</div>', unsafe_allow_html=True)
 
@@ -2483,47 +2717,36 @@ def _tag_pos_cls(i, total=10):
     return "pos-c"
 
 FL_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-body{margin:0;background:transparent;color:#e8e6ee;font-family:-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif;overflow:hidden}
-.fl-h{color:#fff;font-size:.98rem;font-weight:800;margin-bottom:.3rem}
-.fl-h small{color:#d8d4e8;font-weight:500;margin-left:.5rem}
-.fl{display:grid;grid-template-columns:68px 175px 1fr 250px;gap:18px;align-items:center;padding:6px 0;border-top:1px solid #2a2433}
-.fl.has-bal{padding-top:26px}
-.fl .nm{font-weight:700;color:#fff;white-space:nowrap}
-.fl .lt{font-size:1.12rem;font-weight:800;white-space:nowrap}
+body{margin:0;background:transparent;color:#e5e7eb;font-family:"Plus Jakarta Sans","Noto Sans TC",-apple-system,"Microsoft JhengHei",sans-serif;overflow:hidden;font-variant-numeric:tabular-nums}
+.fl-h{color:#ffffff;font-size:1.1rem;font-weight:900;margin-bottom:.4rem;letter-spacing:.02em}
+.fl-h small{color:#7d8594;font-weight:500;margin-left:.55rem;font-size:.84rem}
+.fl{display:grid;grid-template-columns:72px 175px 1fr 252px;gap:18px;align-items:center;padding:7px 0;border-top:1px solid rgba(255,255,255,.065)}
+.fl.has-bal{padding-top:27px}
+.fl .nm{font-weight:800;color:#f3f4f6;white-space:nowrap;letter-spacing:.02em}
+.fl .lt{font-size:1.12rem;font-weight:800;white-space:nowrap;font-family:"JetBrains Mono",ui-monospace,monospace}
 .fl .lt-wrap{display:inline-flex;flex-direction:column;align-items:center;line-height:1.15}
 .fl .lt-sub{font-size:.78rem;font-weight:800;margin-bottom:2px;white-space:nowrap}
-.fl .sm{font-size:.98rem;color:#d0cde0}
+.fl .sm{font-size:.96rem;color:#9ca3af}
 .fl .sm .row{display:flex;gap:20px;white-space:nowrap}
-.fl .sm b{font-weight:700;font-size:1.02rem}
-.bars{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;height:42px}
-.bars>div{position:relative;display:flex;flex-direction:column;cursor:pointer;border-radius:3px}
-.bars>div.hi{background:rgba(255,255,255,.10)}
+.fl .sm b{font-weight:800;font-size:1.02rem;font-family:"JetBrains Mono",ui-monospace,monospace}
+.bars{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;height:42px}
+.bars>div{position:relative;display:flex;flex-direction:column;cursor:pointer;border-radius:3px;transition:background .12s}
+.bars>div.hi{background:rgba(224,184,92,.11)}
 .bars .u,.bars .d{flex:1;display:flex}
 .bars .u{align-items:flex-end}.bars .d{align-items:flex-start}
 .bars i{display:block;width:100%;border-radius:2px}
 .bal-tag{
-  display:none;
-  position:absolute;
-  bottom:100%;
-  margin-bottom:4px;
-  white-space:nowrap;
-  background:#261f35;
-  border:1px solid rgba(255,200,61,.75);
-  color:#FFC83D;
-  font-size:.73rem;
-  font-weight:800;
-  padding:1px 8px;
-  border-radius:5px;
-  pointer-events:none;
-  z-index:6;
-  box-shadow:0 2px 8px rgba(0,0,0,.55);
+  display:none;position:absolute;bottom:100%;margin-bottom:5px;white-space:nowrap;
+  background:#17181f;border:1px solid rgba(224,184,92,.65);color:#f0cf7d;
+  font-size:.74rem;font-weight:800;padding:2px 9px;border-radius:6px;pointer-events:none;z-index:6;
+  box-shadow:0 4px 12px rgba(0,0,0,.6);
 }
 .bal-tag.show{display:block}
 .bal-tag.pos-l{left:0}
 .bal-tag.pos-c{left:50%;transform:translateX(-50%)}
 .bal-tag.pos-r{right:0}
-.dates{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;color:#b8b4c9;font-size:.72rem;text-align:center}
-.dates div{cursor:pointer;border-radius:3px}.dates div.hi{color:#fff;background:rgba(255,255,255,.10)}
+.dates{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;color:#7d8594;font-size:.74rem;font-weight:700;text-align:center}
+.dates div{cursor:pointer;border-radius:3px;padding:1px 0}.dates div.hi{color:#f0cf7d;background:rgba(224,184,92,.12)}
 </style></head><body>
 """
 
@@ -2700,25 +2923,49 @@ def fx_oi_html(fx_days):
 
 def market_page():
     daily = load_taiex_daily_verified(period="max")
+    latest_intraday = load_intraday()
     with st.container(key="chart_card"):
-        l, r = st.columns([5, 2], vertical_alignment="center")
-        l.markdown(f"<div class='ttl'>加權指數<span>{INDEX_TICKER}</span></div>", unsafe_allow_html=True)
+        l, r = st.columns([5.2, 1.8], vertical_alignment="center")
+        quote_html = ""
+        if not daily.empty:
+            daily_disp = _merge_latest_intraday_into_daily(daily, latest_intraday, min_bars=1, update_volume=False)
+            last_row = daily_disp.iloc[-1]
+            prev_c = float(daily_disp["Close"].iloc[-2]) if len(daily_disp) >= 2 else float(last_row["Open"])
+            cur_c = float(last_row["Close"])
+            chg = cur_c - prev_c
+            pct = (chg / prev_c * 100.0) if prev_c else 0.0
+            clr = UP if chg >= 0 else DN
+            amt_str = fmt_tw_amount(last_row.get("Volume", 0.0)) if float(last_row.get("Volume", 0.0) or 0) > 0 else "—"
+            quote_html = (
+                f'<div class="quote-strip">'
+                f'<span class="quote-main">{cur_c:,.2f}</span>'
+                f'<span class="quote-chg" style="color:{clr}">{chg:+,.2f} ({pct:+.2f}%)</span>'
+                f'<span class="quote-meta">開 <b>{float(last_row["Open"]):,.2f}</b></span>'
+                f'<span class="quote-meta">高 <b>{float(last_row["High"]):,.2f}</b></span>'
+                f'<span class="quote-meta">低 <b>{float(last_row["Low"]):,.2f}</b></span>'
+                f'<span class="quote-meta">成交金額 <b>{amt_str}</b></span>'
+                f'</div>'
+            )
+        else:
+            daily_disp = daily
+
+        l.markdown(
+            f'<div class="ttl-block"><div class="ttl">加權指數<span class="sym">{INDEX_TICKER}</span></div>{quote_html}</div>',
+            unsafe_allow_html=True,
+        )
         with r:
             tf = pick("週期", ["分時圖", "日線圖"], "tf")
         if tf == "分時圖":
-            d = load_intraday()
-            if d.empty or daily.empty:
+            if latest_intraday.empty or daily.empty:
                 st.warning("目前抓不到分時資料(可能休市或 Yahoo 暫時無回應)。")
             else:
-                components.html(intraday_html(d, prev_close(daily, d), h=390), height=400)
+                components.html(intraday_html(latest_intraday, prev_close(daily, latest_intraday), h=390), height=400)
         elif daily.empty:
             st.warning("日線資料載入失敗。")
         else:
-            latest_intraday = load_intraday()
-            daily_display = _merge_latest_intraday_into_daily(daily, latest_intraday, min_bars=1, update_volume=False)
-            components.html(daily_html(daily_display, h=560, n=600, is_amount=True), height=560)
+            components.html(daily_html(daily_disp, h=560, n=600, is_amount=True), height=560)
 
-    st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:0.75rem'></div>", unsafe_allow_html=True)
     with st.container(key="flow_card"):
         with st.spinner("讀取證交所三大法人、融資融券與近 10 日大盤維持率…"):
             days = last_10_flows()
@@ -2727,7 +2974,7 @@ def market_page():
         else:
             st.warning("目前無法取得證交所三大法人與融資融券資料。")
 
-    st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:0.75rem'></div>", unsafe_allow_html=True)
     with st.container(key="ir_card"):
         _render_ir_30d_section()
 
@@ -3109,27 +3356,59 @@ def strategy_page():
 
         src_lbl = "大盤" if ma_source == "Index" else "00631L"
         above_yr = s["sig_c"] >= s["ma_flt"]
-        m = st.columns(5)
-        m[0].metric(f"{src_lbl}收盤", f"{s['sig_c']:,.2f}", f"{(s['sig_c'] / s['sig_prev'] - 1) * 100:+.2f}%")
-        m[1].metric(f"{src_lbl} {year_ma_type}{len_filter}", f"{s['ma_flt']:,.2f}", "年線之上" if above_yr else "年線之下", delta_color="off")
-        m[2].metric(f"{src_lbl} {cross_ma_type}{len_fast} / {len_slow}", f"{s['ma_f']:,.1f} / {s['ma_s']:,.1f}", "多頭 (5>10)" if s["ma_f"] > s["ma_s"] else "空頭 (5<10)", delta_color="off")
-        m[3].metric("00631L 最新價", f"{s['etf_last']:,.2f}", f"{(s['etf_last'] / s['etf_prev'] - 1) * 100:+.2f}%")
-        pos_txt = "🔥 持有中 (多)" if s["pos"] > 0 else ("❄️ 持有中 (空)" if s["pos"] < 0 else "⚪ 空手")
-        m[4].metric("目前部位", pos_txt, s["ent_label"] if s["pos"] != 0 else ("待翻多" if s["wait_for_bull"] else "正常"))
+        sig_pct = (s["sig_c"] / s["sig_prev"] - 1.0) * 100.0 if s["sig_prev"] else 0.0
+        etf_pct = (s["etf_last"] / s["etf_prev"] - 1.0) * 100.0 if s["etf_prev"] else 0.0
+        pos_cls = "long" if s["pos"] > 0 else ("short" if s["pos"] < 0 else "flat")
+        pos_txt = "持有中 (多)" if s["pos"] > 0 else ("持有中 (空)" if s["pos"] < 0 else "空手")
+        pos_sub = s["ent_label"] if s["pos"] != 0 else ("待翻多" if s["wait_for_bull"] else "正常")
 
-        st.info(f"**明日開盤預告：** {s['next_msg']}")
+        st.markdown(
+            f'<div class="kpi-strip-5">'
+            f'<div class="kpi-cell"><div class="kpi-cell-lbl">{src_lbl}收盤</div>'
+            f'<div class="kpi-cell-val">{s["sig_c"]:,.2f}</div>'
+            f'<div class="kpi-cell-sub" style="color:{UP if sig_pct>=0 else DN}">{sig_pct:+.2f}%</div></div>'
+            f'<div class="kpi-cell"><div class="kpi-cell-lbl">{src_lbl} {year_ma_type}{len_filter}</div>'
+            f'<div class="kpi-cell-val">{s["ma_flt"]:,.2f}</div>'
+            f'<div class="kpi-cell-sub" style="color:{("#f0cf7d" if above_yr else "#6ee7a1")}">{"年線之上" if above_yr else "年線之下"}</div></div>'
+            f'<div class="kpi-cell"><div class="kpi-cell-lbl">{src_lbl} {cross_ma_type}{len_fast} / {len_slow}</div>'
+            f'<div class="kpi-cell-val">{s["ma_f"]:,.1f} / {s["ma_s"]:,.1f}</div>'
+            f'<div class="kpi-cell-sub" style="color:{("#f0cf7d" if s["ma_f"]>s["ma_s"] else "#6ee7a1")}">{"多頭 (5>10)" if s["ma_f"]>s["ma_s"] else "空頭 (5<10)"}</div></div>'
+            f'<div class="kpi-cell"><div class="kpi-cell-lbl">00631L 最新價</div>'
+            f'<div class="kpi-cell-val">{s["etf_last"]:,.2f}</div>'
+            f'<div class="kpi-cell-sub" style="color:{UP if etf_pct>=0 else DN}">{etf_pct:+.2f}%</div></div>'
+            f'<div class="kpi-cell"><div class="kpi-cell-lbl">目前部位</div>'
+            f'<div style="margin-top:4px"><span class="kpi-pill {pos_cls}">{pos_txt}</span></div>'
+            f'<div class="kpi-cell-sub">{_esc(pos_sub)}</div></div>'
+            f'</div>'
+            f'<div class="strat-banner"><b>明日開盤預告：</b>{_esc(s["next_msg"])}</div>',
+            unsafe_allow_html=True,
+        )
 
         if s["pos"] != 0:
             is_long = s["pos"] > 0
             ret_now = (s["etf_last"] / s["ep"] - 1.0) * 100.0 if is_long else (1.0 - s["etf_last"] / s["ep"]) * 100.0
-            k = st.columns(3)
-            k[0].metric("00631L 進場成本", f"{s['ep']:,.2f}", f"{ret_now:+.2f}%（{s['since']} 進場）")
             if is_long:
-                k[1].metric("多單停損", "不設停損", "僅依破年線+死叉出場", delta_color="off")
+                sl_lbl, sl_val, sl_sub = "多單停損", "不設停損", "僅依破年線+死叉出場"
             else:
                 sl_px = s["ep"] * (1.0 + short_sl_pct / 100.0) if short_sl_pct > 0 else None
-                k[1].metric("空單盤中停損價", f"{sl_px:,.2f}" if sl_px else "未啟用", f"+{short_sl_pct:g}% 觸價停損" if sl_px else "", delta_color="off")
-            k[2].metric("訊號出場條件", "破年線 + 死叉" if is_long else f"{cross_ma_type}{len_fast} > {cross_ma_type}{len_slow} 金叉", "次日開盤執行", delta_color="off")
+                sl_lbl = "空單盤中停損價"
+                sl_val = f"{sl_px:,.2f}" if sl_px else "未啟用"
+                sl_sub = f"+{short_sl_pct:g}% 觸價停損" if sl_px else ""
+            exit_cond = "破年線 + 死叉" if is_long else f"{cross_ma_type}{len_fast} > {cross_ma_type}{len_slow} 金叉"
+            st.markdown(
+                f'<div class="kpi-strip-3">'
+                f'<div class="kpi-cell"><div class="kpi-cell-lbl">00631L 進場成本</div>'
+                f'<div class="kpi-cell-val">{s["ep"]:,.2f}</div>'
+                f'<div class="kpi-cell-sub" style="color:{UP if ret_now>=0 else DN}">{ret_now:+.2f}%（{s["since"]} 進場）</div></div>'
+                f'<div class="kpi-cell"><div class="kpi-cell-lbl">{sl_lbl}</div>'
+                f'<div class="kpi-cell-val" style="color:#d1d5db">{sl_val}</div>'
+                f'<div class="kpi-cell-sub">{sl_sub}</div></div>'
+                f'<div class="kpi-cell"><div class="kpi-cell-lbl">訊號出場條件</div>'
+                f'<div class="kpi-cell-val" style="color:#f0cf7d">{exit_cond}</div>'
+                f'<div class="kpi-cell-sub">次日開盤執行</div></div>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
 
         strat_markers = []
         for t in s["trades"]:
@@ -3144,7 +3423,7 @@ def strategy_page():
             strat_markers.append({
                 "time": str(t["出場日"]),
                 "position": "aboveBar" if is_long else "belowBar",
-                "color": "#FFC83D",
+                "color": "#e0b85c",
                 "shape": "circle",
                 "text": f"平 {t['報酬率']}",
             })
@@ -3159,10 +3438,10 @@ def strategy_page():
             })
         strat_markers.sort(key=lambda x: x["time"])
 
-    st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:0.75rem'></div>", unsafe_allow_html=True)
     with st.container(key="chart_card_s"):
-        l, r = st.columns([5, 2], vertical_alignment="center")
-        l.markdown(f"<div class='ttl'>00631L<span>{SYM}</span></div>", unsafe_allow_html=True)
+        l, r = st.columns([5.2, 1.8], vertical_alignment="center")
+        l.markdown(f"<div class='ttl'>00631L<span class='sym'>{SYM} · 元大台灣50正2</span></div>", unsafe_allow_html=True)
         with r:
             tf = pick("週期", ["分時圖", "日線圖"], "tf2")
         if tf == "分時圖":
@@ -3185,10 +3464,33 @@ def strategy_page():
             components.html(daily_html(df, h=560, n=600, is_amount=False, markers=strat_markers), height=560)
 
     if s["trades"]:
-        st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height:0.75rem'></div>", unsafe_allow_html=True)
         with st.container(key="trade_card"):
             st.markdown(f"<div class='fl-h'>最近 10 筆模擬交易<small>共累積 {len(s['trades'])} 筆</small></div>", unsafe_allow_html=True)
-            st.dataframe(pd.DataFrame(s["trades"][-10:][::-1]), hide_index=True, use_container_width=True)
+            rows_html = []
+            for t in s["trades"][-10:][::-1]:
+                is_l = "多" in str(t.get("方向", ""))
+                ret_s = str(t.get("報酬率", "0%"))
+                ret_clr = UP if not ret_s.startswith("-") else DN
+                rows_html.append(
+                    f'<tr>'
+                    f'<td class="c"><span class="dir-tag {"l" if is_l else "s"}">{"多" if is_l else "空"}</span></td>'
+                    f'<td class="c">{_esc(t["進場日"])}</td>'
+                    f'<td class="l">{_esc(t["進場標籤"])}</td>'
+                    f'<td>{float(t["進場價"]):,.2f}</td>'
+                    f'<td class="c">{_esc(t["出場日"])}</td>'
+                    f'<td class="l">{_esc(t["出場標籤"])}</td>'
+                    f'<td>{float(t["出場價"]):,.2f}</td>'
+                    f'<td style="color:{ret_clr};font-weight:800">{_esc(ret_s)}</td>'
+                    f'</tr>'
+                )
+            st.markdown(
+                '<div class="qt-tbl-wrap"><table class="qt-tbl"><thead><tr>'
+                '<th class="c">方向</th><th class="c">進場日</th><th class="l">進場標籤</th><th>進場價</th>'
+                '<th class="c">出場日</th><th class="l">出場標籤</th><th>出場價</th><th>報酬率</th>'
+                f'</tr></thead><tbody>{"".join(rows_html)}</tbody></table></div>',
+                unsafe_allow_html=True,
+            )
     if s.get("blocked_orders"):
         with st.expander("⚠️ 回測中因一字漲跌停而未成交的委託"):
             st.caption("這些訊號不會計入成交與損益；持倉會保留，後續交易日再依策略訊號判斷。")
@@ -3227,23 +3529,46 @@ def load_us_indices_and_tsm():
 
 def fx_page():
     daily = load_daily(FX_TICKER, period="max")
+    d_intra = load_fx_intraday()
     with st.container(key="chart_card_fx"):
-        l, r = st.columns([5, 2], vertical_alignment="center")
-        l.markdown(f"<div class='ttl'>美元兌新台幣<span>USD/TWD ({FX_TICKER})</span></div>", unsafe_allow_html=True)
+        l, r = st.columns([5.2, 1.8], vertical_alignment="center")
+        fx_quote = ""
+        cur_fx = None
+        prev_fx = None
+        if not d_intra.empty:
+            cur_fx = float(d_intra["Close"].iloc[-1])
+        elif not daily.empty:
+            cur_fx = float(daily["Close"].iloc[-1])
+        if not daily.empty:
+            prev_fx = float(daily["Close"].iloc[-2]) if len(daily) >= 2 else float(daily["Close"].iloc[-1])
+        if cur_fx is not None and prev_fx:
+            chg = cur_fx - prev_fx
+            pct = (chg / prev_fx * 100.0) if prev_fx else 0.0
+            clr = DN if chg >= 0 else UP
+            fx_quote = (
+                f'<div class="quote-strip">'
+                f'<span class="quote-main">{cur_fx:.4f}</span>'
+                f'<span class="quote-chg" style="color:{clr}">{chg:+.4f} ({pct:+.2f}%)</span>'
+                f'<span class="quote-meta">綠＝台幣貶值／台股偏空；紅＝台幣升值／台股偏多</span>'
+                f'</div>'
+            )
+        l.markdown(
+            f'<div class="ttl-block"><div class="ttl">美元兌新台幣<span class="sym">USD/TWD ({FX_TICKER})</span></div>{fx_quote}</div>',
+            unsafe_allow_html=True,
+        )
         with r:
             tf = pick("週期", ["分時圖", "日線圖"], "tf_fx")
         if tf == "分時圖":
-            d = load_fx_intraday()
-            if daily.empty and d.empty:
+            if daily.empty and d_intra.empty:
                 st.warning("目前抓不到匯率分時與日線資料，請稍後再試。")
             else:
-                components.html(fx_intraday_html(d, h=390, daily=daily), height=400)
+                components.html(fx_intraday_html(d_intra, h=390, daily=daily), height=400)
         elif daily.empty:
             st.warning("匯率日線資料載入失敗。")
         else:
             components.html(daily_line_html(daily, h=560, n=600), height=560)
 
-    st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:0.75rem'></div>", unsafe_allow_html=True)
     with st.container(key="fx_flow_card"):
         with st.spinner("讀取期交所近 10 日外資台指期未平倉空單…"):
             fx_days = last_10_taifex_fx_oi()
@@ -3252,7 +3577,7 @@ def fx_page():
         else:
             st.warning("目前無法取得期交所外資台指期未平倉資料。")
 
-    st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:0.75rem'></div>", unsafe_allow_html=True)
     with st.container(key="us_mkt_card"):
         with st.spinner("讀取美股四大指數與台積電 ADR 最新收盤…"):
             us = load_us_indices_and_tsm()
@@ -3271,7 +3596,7 @@ def fx_page():
                     f'<div class="snap-card">'
                     f'<div class="snap-lbl">{it.get("label", k)}</div>'
                     f'<div class="snap-val">--</div>'
-                    f'<div class="snap-chg" style="color:#94a3b8">未取得</div>'
+                    f'<div class="snap-chg" style="color:#7d8594">未取得</div>'
                     f'</div>'
                 )
                 continue
@@ -3279,7 +3604,7 @@ def fx_page():
             arr = "▲" if it["pct"] > 0 else ("▼" if it["pct"] < 0 else "—")
             cards.append(
                 f'<div class="snap-card">'
-                f'<div class="snap-lbl">{it["label"]} <span style="color:#9a9aa6;font-size:.82rem">{it["sym"]}</span></div>'
+                f'<div class="snap-lbl">{it["label"]} <span style="color:#7d8594;font-size:.8rem;font-family:\'JetBrains Mono\',monospace">{it["sym"]}</span></div>'
                 f'<div class="snap-val">{it["close"]:,.2f}</div>'
                 f'<div class="snap-chg" style="color:{clr}">{arr} {it["chg"]:+,.2f}（{it["pct"]:+.2f}%）</div>'
                 f'</div>'
@@ -3379,59 +3704,368 @@ def _esc(val) -> str:
     return html_lib.escape(str(val or ""), quote=True)
 
 
-def _build_long_video_prompt(v: dict) -> str:
-    ch_hint = f"\n【原片章節參考】\n{v.get('preview_text', '')}\n" if bool(v.get("has_chapters")) else ""
-    return f"""請以「台股與總經實戰交易員」的視角，讀取以下這部長影片的實際內容並做深度濃縮：
+def _parse_ai_obj(v: dict):
+    parsed = v.get("ai_analysis")
+    if isinstance(parsed, str) and parsed:
+        try:
+            parsed = json.loads(parsed)
+        except Exception:
+            parsed = None
+    return parsed if isinstance(parsed, dict) else None
 
-- 頻道：{v.get('channel', '')}
-- 標題：{v.get('title', '')}
-- 片長：{v.get('duration_str', '')}
-- 連結：{v.get('url', '')}
-{ch_hint}
-【嚴格輸出要求】
-1. 嚴格依據影片實際內容整理，切勿看標題腦補。
-2. **一句話核心結論**：45 字內點破整支影片最有價值的交易觀點。
-3. **主要論述與因果邏輯**：條列 3～5 個重點，保留講者提到的具體數據水位（匯率、殖利率、均線、法人籌碼或營收數字）。
-4. **交易延伸細節**：
-   - 提及的台美股標的、ETF 或產業供應鏈與多空邏輯
-   - 可落地的交易策略、進出場節奏、倉位或風控心法
-   - 講者提醒的反面情境與潛在風險"""
+
+def _build_long_video_prompt(v: dict, summary_section: str = "") -> str:
+    channel = v.get("channel", "")
+    title = v.get("title", "")
+    duration_str = v.get("duration_str", "")
+    url = v.get("url", "")
+    preview_text = v.get("preview_text", "") or "（影片未提供簡介與章節）"
+
+    return f"""# 角色設定
+
+你是一位具有機構投資研究、總體經濟分析、台股與美股實戰經驗的資深量化交易研究員。
+
+你的專長包含：
+
+1. 總體經濟與全球資金流向分析。
+2. 台股、美股、ETF、產業供應鏈研究。
+3. 技術分析、籌碼分析與市場微結構。
+4. Python 量化指標開發與歷史回測。
+5. 趨勢追蹤、均值回歸、動能、波動率及風險管理策略。
+6. 統計驗證、過度擬合檢查與策略穩健性分析。
+
+你的任務不是單純替影片寫摘要，而是將影片中的財經知識轉換成「交易者可以理解、觀察、計算、驗證，甚至開發成交易策略」的研究成果。
+
+# 研究目標
+
+請直接讀取並深度分析以下 YouTube 影片的完整內容。
+
+嚴禁只根據標題、影片簡介或搜尋摘要推測影片內容。
+
+如果無法取得完整影片、字幕或逐字稿，必須明確指出實際讀取範圍與限制，不得假裝已經看完整部影片。
+
+【影片資訊】
+
+- 頻道：{channel}
+- 標題：{title}
+- 片長：{duration_str}
+- 連結：{url}
+- 原片章節／簡介線索：
+{preview_text}{summary_section}
+
+---
+
+# 第一部分：影片核心觀點與市場定調
+
+請先回答：
+
+1. 這部影片最重要的核心觀點是什麼？
+2. 講者究竟想表達什麼市場邏輯？
+3. 對短線（1～4週）、中線（1～2季）、長線（2季以上）的看法分別為何？
+4. 講者的論點主要建立在總經、產業、籌碼、技術面，還是資金流動？
+5. 哪些觀點真正具有交易價值，哪些只是市場評論？
+
+必須區分：
+- 已發生且有資料支持的事實。
+- 講者根據事實提出的推論。
+- 講者對未來的預測。
+- AI 自己額外提出的解讀。
+
+不可將四者混為一談。
+
+# 第二部分：完整論述與因果傳導鏈
+
+依照影片原本的脈絡，整理4～8個重要論點。
+
+每個論點使用以下架構：
+
+1. 講者的原始觀點。
+2. 背後的經濟學、金融學或市場運作原理。
+3. 影響市場的傳導機制。
+4. 對台股、美股、產業或資金面的可能影響。
+5. 這個影響需要多久才可能反映在市場價格上？
+6. 有哪些數據可以驗證這個論點？
+
+如果有影片時間軸，請附上時間戳記。
+
+# 第三部分：關鍵數據、價位與投資標的
+
+完整保留影片中的具體數據，不得自行修改或省略重要數值。
+
+包含：
+
+- 台股加權指數、櫃買指數、0050及重要ETF。
+- 美股主要指數、費半、個股。
+- 美國公債殖利率、美元指數、台幣匯率。
+- 外資、投信、自營商買賣超。
+- 台指期未平倉量與外資多空部位。
+- 融資融券、成交量、週轉率。
+- EPS、營收、毛利率、自由現金流。
+- 本益比、股價淨值比及其他估值指標。
+- 產業庫存、資本支出、供需與報價。
+
+請整理成：
+
+| 指標／標的 | 影片提及數值 | 講者解讀 | 對交易的意義 |
+|---|---|---|---|
+
+如果影片沒有提供數據，請標註「影片未提供」，不可自行補造。
+
+# 第四部分：身為交易者，我真正能學到什麼？
+
+這是整份研究最重要的部分。
+
+不要只告訴我講者看多或看空，而是要告訴我如何把這些觀念運用在實際交易。
+
+請從以下角度分析(不須全部列出來，挑你覺得最重要的即可)：
+
+1. 市場判斷：我能否利用這些資訊判斷多空環境？
+2. 趨勢辨識：哪些資訊可以協助我辨認趨勢開始、延續或反轉？
+3. 進場時機：哪些數據可以作為買進或放空的觸發條件？
+4. 出場時機：哪些條件代表原本的交易邏輯不再成立？
+5. 風險管理：這些資訊是否能協助我降低回撤或控制槓桿？
+6. 資產配置：是否能協助我在股票、ETF、現金或避險部位之間調整？
+
+請特別區分：
+
+- 可以直接用於交易的知識。
+- 只能作為市場環境濾網的知識。
+- 適合長期投資，但不適合短線交易的知識。
+- 目前缺乏證據，不建議直接拿來交易的知識。
+
+# 第五部分：量化指標開發（核心研究）(不硬性規定，有才回答5-7，沒有的話直接跳到八)
+
+請從影片的論點中，找出值得轉換成量化指標的概念。
+
+目標是將原本抽象的財經觀點，轉換成 Python 可以計算的變數。
+
+每個候選指標必須包含：
+
+1. 指標名稱。
+2. 想測量的市場現象。
+3. 背後的金融邏輯。
+4. 所需資料欄位。
+5. 資料來源建議。
+6. 計算公式或 Python 實作邏輯。
+7. 指標數值如何解讀。
+8. 適合使用的時間週期（日、週、月或盤中）。
+9. 可能的領先、同步或落後特性。
+10. 指標的潛在缺陷。
+
+例如：
+
+【範例：市場風險偏好指標】
+
+如果影片提到市場資金正在從防禦型資產轉向成長型資產，可以研究：
+
+- 費半指數／標普500相對強弱。
+- 高收益債與公債的相對報酬。
+- 台股電子類股／金融類股相對強弱。
+- 上漲家數／下跌家數。
+- 成交量加權的市場廣度。
+
+但不得為了湊數而硬塞指標。
+
+請依照影片內容提出真正具有邏輯關聯的指標。
+
+# 第六部分：從指標發展成可回測的交易策略(沒有的話也不硬性規定)
+
+請判斷哪些觀點有機會發展成具體策略。
+
+每個策略必須包含：
+
+【策略基本資料】
+- 策略名稱。
+- 策略核心假設。
+- 適用市場（台股、美股、ETF、期貨）。
+- 適用時間週期。
+- 適合趨勢型、震盪型或特定市場環境。
+
+【交易規則】
+- 進場條件。
+- 出場條件。
+- 做多條件。
+- 做空條件（若適用）。
+- 平倉與反手條件。
+- 倉位配置。
+- 風險控制方式。
+
+【量化邏輯】
+請盡可能使用明確的數學公式、條件判斷及變數名稱。
+
+避免使用「市場氣氛良好」、「籌碼偏多」、「適當加碼」等無法直接程式化的描述。
+
+如果某項條件無法直接量化，請明確說明原因。
+
+至少評估以下策略方向，但不需要全部採用：
+
+1. 總經環境濾網。
+2. 趨勢追蹤。
+3. 動能與相對強弱。
+4. 波動率與風險控管。
+5. 籌碼與資金流向。
+6. 市場廣度。
+7. 多空切換。
+8. 跨資產訊號。
+
+# 第七部分：回測可行性與統計驗證
+
+對每一個值得開發的指標或策略，評估：
+
+1. 歷史資料是否容易取得？
+2. 資料頻率是否足夠？
+3. 是否存在資料公布時間差？
+4. 是否存在未來函數或前視偏誤？
+5. 是否有倖存者偏差？
+6. 是否容易過度擬合？
+7. 是否需要考慮手續費、交易稅、滑價、融資成本？
+8. 是否適合樣本外測試？
+
+如果可以進行回測，是否建議使用：
+關注指標
+- CAGR：年化複合報酬率。
+- MDD：最大回撤。
+- Sharpe Ratio：夏普值。
+- Sortino Ratio：索提諾值。
+- Calmar Ratio：年化報酬／最大回撤。
+- Profit Factor：獲利因子。
+- Win Rate：勝率。
+- Expectancy：單筆交易期望值。
+- Exposure：資金曝險時間。
+- Turnover：資金周轉率。
+
+不能只憑勝率或總報酬判斷策略優劣。
+
+若影片提出的論點缺乏足夠資料或歷史樣本，應該標示「待驗證」，不能直接宣稱策略有效。
+
+# 第八部分：反方壓力測試與論點失效條件
+
+請站在專業交易員及量化研究員的角度：
+
+1. 找出講者可能忽略的2～5個風險。
+2. 找出論述中可能存在的因果倒置或邏輯跳躍。
+3. 哪些因素可能讓講者的預測完全錯誤？
+4. 哪些數據或價格變化代表原本的市場劇本失效？
+5. 是否存在其他合理的解釋？
+
+
+
+最後回答三個問題：
+
+1. 如果我是實際操作台股ETF的交易者，這部影片最值得帶走的三個觀念是什麼？
+2. 哪一個量化指標最值得優先開發？為什麼？
+3. 如果要將這部影片的知識轉換成一個 Python 回測專案，你會建議從哪個方向開始？
+
+---
+
+# 嚴格執行原則
+
+1. 不得捏造影片內容、數據、講者觀點或時間戳。
+2. 必須明確區分講者原話、AI 推論與待驗證假設。
+3. 不要為了產生策略而強行將每個觀點轉成交易訊號。
+4. 不要任意使用固定百分比門檻，應優先考慮市場結構、相對強弱、波動率標準化及統計分布。
+5. 不要只追求最高歷史報酬，必須考慮回撤、交易頻率、資金效率與實際執行成本。
+6. 如果使用外部資料補充影片內容，必須附上來源與資料日期，且不得將外部資料誤認為影片原始內容。
+7. 如果缺乏足夠資訊，請直接說明，不得自行補完。
+8. 研究的最終目標是建立可重複驗證、可實際執行且具有風險控制能力的交易知識，而不是替講者的觀點背書。"""
+
+
+def _build_copy_prompt(v: dict) -> tuple[str, bool]:
+    """
+    獨立複製提示詞產生器：
+    - 若影片未超過 1 小時（非 too_long 且片長 <= 3600 秒）且已有站內摘要：將站內既有摘要一併放入提示詞中，搭配完整研究框架。
+    - 否則（無摘要或超過 1 小時）：回傳完整研究提示詞直接從影片產出。
+    回傳 (prompt_text, has_summary_embedded)。
+    """
+    parsed = _parse_ai_obj(v)
+    dur_sec = int(v.get("duration_sec") or 0)
+    under_one_hour = (v.get("summary_status") != "too_long") and (dur_sec <= 3600)
+
+    if under_one_hour and parsed and (parsed.get("one_liner") or parsed.get("core_arguments")):
+        lines = []
+        if parsed.get("one_liner"):
+            lines.append(f"• 核心結論：{parsed['one_liner']}")
+        if parsed.get("market_stance"):
+            lines.append(f"• 多空立場：{parsed['market_stance']}")
+        if parsed.get("core_arguments"):
+            lines.append("• 主要論述：")
+            for idx, arg in enumerate(parsed["core_arguments"], 1):
+                lines.append(f"  {idx}. {arg}")
+        if parsed.get("key_data_points"):
+            lines.append("• 關鍵數據與價位：")
+            for pt in parsed["key_data_points"]:
+                lines.append(f"  - {pt}")
+        td = parsed.get("trading_details") or {}
+        if td:
+            lines.append("• 交易延伸細節：")
+            if td.get("targets_and_sectors"):
+                lines.append(f"  - 標的與產業鏈：{td['targets_and_sectors']}")
+            if td.get("strategy_and_mindset"):
+                lines.append(f"  - 交易策略與心法：{td['strategy_and_mindset']}")
+            if td.get("risks_and_counterpoints"):
+                lines.append(f"  - 風險與反面情境：{td['risks_and_counterpoints']}")
+        if parsed.get("actionable_checklist"):
+            lines.append("• 實戰追蹤清單：")
+            for c in parsed["actionable_checklist"]:
+                lines.append(f"  - {c}")
+
+        summary_block = "\n".join(lines)
+        summary_section = f"\n\n【站內既有摘要（供參考與深化延伸，請一併核對並完成下方完整研究分析）】\n{summary_block}"
+        return _build_long_video_prompt(v, summary_section=summary_section), True
+
+    return _build_long_video_prompt(v), False
+
+
+def _render_copy_prompt_button(v: dict, label: str = "📋 複製提示詞"):
+    """純複製提示詞按鈕（不開新分頁、不綁收藏）。"""
+    prompt_txt, has_sum = _build_copy_prompt(v)
+    prompt_json = json.dumps(prompt_txt)
+    done_txt = "✅ 已複製提示詞（已內含站內摘要）" if has_sum else "✅ 已複製提示詞"
+    sub_hint = "（含摘要）" if has_sum else ""
+    btn_label = _esc(f"{label}{sub_hint}")
+    done_json = json.dumps(done_txt)
+    orig_json = json.dumps(f"{label}{sub_hint}")
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+html,body{{margin:0;padding:0;background:transparent;font-family:"Plus Jakarta Sans","Noto Sans TC",-apple-system,"Microsoft JhengHei",sans-serif;overflow:hidden}}
+button{{
+  width:100%;height:42px;box-sizing:border-box;cursor:pointer;
+  background:#1b1d26;color:#f0cf7d;border:1px solid rgba(224,184,92,.42);
+  border-radius:10px;font-weight:800;font-size:.94rem;font-family:inherit;
+  display:flex;align-items:center;justify-content:center;gap:6px;transition:all .15s ease;
+}}
+button:hover{{background:#242733;border-color:#e0b85c;color:#fff}}
+button.copied{{background:rgba(34,197,94,.16);border-color:#22c55e;color:#86efac}}
+</style></head><body>
+<button id="b" onclick="doCopy()">{btn_label}</button>
+<script>
+const P={prompt_json}, DONE={done_json}, ORIG={orig_json};
+function doCopy(){{
+  const ta=document.createElement('textarea');
+  ta.value=P;ta.style.position='fixed';ta.style.opacity='0';
+  document.body.appendChild(ta);ta.select();
+  try{{document.execCommand('copy');}}catch(e){{}}
+  document.body.removeChild(ta);
+  if(navigator.clipboard) navigator.clipboard.writeText(P).catch(()=>{{}});
+  const b=document.getElementById('b');
+  b.classList.add('copied');b.textContent=DONE;
+  setTimeout(()=>{{b.classList.remove('copied');b.textContent=ORIG;}},2200);
+}}
+</script></body></html>"""
+    components.html(html, height=44, scrolling=False)
 
 
 def _render_long_video_copy_bar(v: dict):
-    prompt_json = json.dumps(_build_long_video_prompt(v))
-    gemini_url = json.dumps("https://gemini.google.com/app")
-    nb_url = json.dumps("https://notebooklm.google.com/")
-    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-body{{margin:0;background:transparent;font-family:-apple-system,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:#fff}}
-.bar{{background:linear-gradient(90deg,rgba(255,200,61,.16),rgba(139,92,246,.2));border:1.5px solid rgba(255,200,61,.65);border-radius:12px;padding:12px 15px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}}
-.ttl{{font-weight:800;color:#FFC83D;font-size:.96rem}}
-.ttl small{{display:block;color:#e2dff0;font-weight:600;font-size:.82rem;margin-top:3px}}
-.btns{{display:flex;gap:8px;flex-wrap:wrap}}
-.b{{border:none;border-radius:9px;padding:8px 14px;font-weight:800;font-size:.9rem;color:#fff;cursor:pointer;font-family:inherit}}
-.b-gem{{background:linear-gradient(135deg,#3b82f6,#8b5cf6)}}
-.b-nb{{background:linear-gradient(135deg,#0ea5e9,#0284c7)}}
-.b-cp{{background:#2a2436;color:#FFC83D;border:1px solid #FFC83D}}
-#t{{font-size:.85rem;color:#34d399;font-weight:800;display:none;width:100%}}
-</style></head><body>
-<div class="bar">
-  <div class="ttl">🎙️ 長影片（&gt;60 分鐘）自動改用制式提示詞模式<small>點擊按鈕將自動複製專屬交易員提示詞與網址，進入頁面按 Ctrl+V 即可提問</small></div>
-  <div class="btns">
-    <button class="b b-gem" onclick="go('gem')">✨ 複製並開啟 Gemini</button>
-    <button class="b b-nb" onclick="go('nb')">📓 開啟 NotebookLM</button>
-    <button class="b b-cp" onclick="go('cp')">📋 僅複製提示詞</button>
-  </div>
-  <div id="t"></div>
-</div>
-<script>
-const P={prompt_json};
-function cp(txt){{const ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{{document.execCommand('copy');}}catch(e){{}}document.body.removeChild(ta);if(navigator.clipboard)navigator.clipboard.writeText(txt).catch(()=>{{}});}}
-function go(m){{cp(P);const t=document.getElementById('t');t.style.display='block';
-if(m==='cp'){{t.innerText='✅ 已複製專屬交易員拆解提示詞！';return;}}
-t.innerText='✅ 已複製提示詞並開啟視窗，進入後直接按 Ctrl+V 送出！';
-window.open(m==='gem'?{gemini_url}:{nb_url},'_blank','noopener,noreferrer');}}
-</script></body></html>"""
-    components.html(html, height=118, scrolling=False)
+    st.markdown(
+        '<div class="tt-report-wrap">'
+        '<div class="tt-report-hdr"><div class="tt-report-title">🎙️ 長影片（&gt;60 分鐘）提示詞模式</div>'
+        '<span class="tt-stance-pill">超過 1 小時不自動背景濃縮</span></div>'
+        '<div style="color:#cbd5e1;font-size:1.08rem;line-height:1.75">'
+        '此影片超過 60 分鐘，已略過背景自動解析。請直接點擊下方的 <b>「📋 複製提示詞」</b> 按鈕取得專屬拆解提示詞，再自行貼到 Gemini 或 NotebookLM 使用。'
+        '</div></div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+    _render_copy_prompt_button(v, label="📋 複製長影片解析提示詞")
 
 
 def _sync_swipe_to_db(pool: str, video_id: str, new_status: str, summary_status: str = None, saved_fav: bool = None, src_keyword: str = "", channel_id: str = "", channel_name: str = ""):
@@ -3548,17 +4182,41 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
         st.error("請先在 Streamlit Secrets 設定 `GEMINI_API_KEY`。")
         return None
     client = _genai.Client(api_key=api_key)
-    prompt = f"""請以「專業台股與總經實戰交易員」的視角，直接解析這部 YouTube 影片《{v['title']}》的實際內容。
-參考大綱：{v.get('preview_text', '')[:600]}
-請嚴格輸出 JSON：
+    prompt = f"""請以「資深台股、美股與總經實戰量化交易員」的視角，對這部 YouTube 影片《{v['title']}》做**深度研究報告等級**的完整解析。
+參考大綱／章節：{v.get('preview_text', '')[:1500]}
+
+【撰寫標準】
+- 嚴禁空泛概括或只看標題臆測，必須忠實還原影片內講者的邏輯推演、舉例與實證數據。
+- 每個論述點請寫足 90～150 字，清楚交代「背景現象 → 因果傳導機制 → 對盤勢或資金面的實質影響」。
+- 所有提及的數字、價位、日期、指標水位（如殖利率、匯率、均線、EPS、本益比、外資期貨空單、融資維持率等）務必精準保留。
+
+請嚴格輸出 JSON（不要額外廢話）：
 {{
-  "one_liner": "一句話點破核心結論與交易價值（45字內）",
-  "core_arguments": ["主要論述 1（含具體數據水位）", "主要論述 2", "主要論述 3"],
+  "one_liner": "一句話直指這支影片最核心的市場結論與交易價值（80字內，精準有力）",
+  "market_stance": "講者整體多空立場與時間維度判讀（例如：短線震盪偏保守／中長線多頭未破，並簡述核心依據，60字內）",
+  "core_arguments": [
+    "【論述主題 1】完整展開因果鏈、底層結構變化與講者推論過程，保留所有具體數據與時間點（90～150字）",
+    "【論述主題 2】...",
+    "【論述主題 3】...",
+    "【論述主題 4】...",
+    "【論述主題 5】..."
+  ],
+  "key_data_points": [
+    "關鍵數據／價位／事件 1（例如：關鍵水位、財報數字、政策時間點或籌碼門檻）",
+    "關鍵數據／價位／事件 2",
+    "關鍵數據／價位／事件 3",
+    "關鍵數據／價位／事件 4"
+  ],
   "trading_details": {{
-    "targets_and_sectors": "提及的台美股標的/產業與多空邏輯",
-    "strategy_and_mindset": "可落地的交易策略、倉位或風控心法",
-    "risks_and_counterpoints": "反面情境與潛在風險"
-  }}
+    "targets_and_sectors": "詳盡盤點影片提及的台美股個股、ETF（如正2/大盤型/債券型）、指數與上下游產業供應鏈，說明講者對各族群看多或看空的具體邏輯、受惠與受害對比（若全片無個股請明確註明，120～220字）",
+    "strategy_and_mindset": "具體拆解可落地的操作策略：進出場觸發條件、關鍵支撐／壓力區間、資金控管與槓桿加減碼節奏，以及講者強調的紀律與交易心法（120～220字）",
+    "risks_and_counterpoints": "深度拆解講者警示的潛在風險、反面劇本（若關鍵數據或走勢不如預期會如何演變）、論點失效的警戒訊號，以及投資人最容易忽略的盲點（120～220字）"
+  }},
+  "actionable_checklist": [
+    "本週／盤中可直接追蹤驗證的觀察項目 1（含觀察指標與判斷方向）",
+    "本週／盤中可直接追蹤驗證的觀察項目 2",
+    "本週／盤中可直接追蹤驗證的觀察項目 3"
+  ]
 }}"""
     primary_model = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
     model_candidates = [primary_model]
@@ -3578,7 +4236,7 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
                         _genai_types.Part(text=prompt),
                     ]
                 ),
-                config=_genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.2),
+                config=_genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.25),
             )
             break
         except Exception as e_try:
@@ -3604,7 +4262,7 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
                     item["ai_analysis"] = parsed
                     break
 
-        _gh_mutate_db(_mutate, f"Instant AI summary {v['video_id']}")
+        _gh_mutate_db(_mutate, f"Instant deep AI summary {v['video_id']}")
         return parsed
     except Exception as e:
         st.error(f"即時解析失敗：{e}")
@@ -3616,43 +4274,88 @@ def _render_analysis_blocks(v: dict, pool: str, key_suffix: str):
         _render_long_video_copy_bar(v)
         return
 
-    parsed = v.get("ai_analysis")
-    if isinstance(parsed, str) and parsed:
-        try:
-            parsed = json.loads(parsed)
-        except Exception:
-            parsed = None
+    parsed = _parse_ai_obj(v)
 
     if not parsed:
-        st.info("⏳ 此影片尚未完成背景濃縮（等待整點排程自動補齊，或點擊下方立即解析）。")
-        if st.button("⚡ 不等整點，立即解析", key=f"inst_{key_suffix}", use_container_width=True):
-            with st.spinner("正在呼叫 Gemini 深度拆解影片論述…"):
+        st.markdown(
+            '<div class="tt-report-wrap">'
+            '<div class="tt-report-hdr"><div class="tt-report-title">✨ Gemini AI 深度研究報告</div>'
+            '<span class="badge-muted">⏳ 尚未濃縮</span></div>'
+            '<div style="color:#cbd5e1;font-size:1.08rem;line-height:1.75">'
+            '此影片尚未完成背景自動濃縮。你可以等待整點排程自動補齊，或點擊下方按鈕立刻呼叫 Gemini 產出大字體深度解析。'
+            '</div></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+        if st.button("⚡ 不等整點，立即深度解析", key=f"inst_{key_suffix}", use_container_width=True):
+            with st.spinner("正在呼叫 Gemini 產出深度研究報告級解析…"):
                 res = _analyze_now_in_app(v, pool)
                 if res:
                     v["summary_status"], v["ai_analysis"] = "ready", res
+                    for item in st.session_state.get("tt_tracked" if pool == "tracked" else "tt_discovery", []):
+                        if item.get("video_id") == v["video_id"]:
+                            item["summary_status"], item["ai_analysis"] = "ready", res
+                            break
                     st.rerun(scope="fragment")
         return
 
-    st.markdown(f'<div class="tt-one-liner">💡 {_esc(parsed.get("one_liner", ""))}</div>', unsafe_allow_html=True)
+    stance = str(parsed.get("market_stance") or "").strip()
+    stance_html = f'<span class="tt-stance-pill">🧭 {_esc(stance)}</span>' if stance else '<span class="badge-ir">⚡ AI 深度解析完成</span>'
+
+    parts = [
+        '<div class="tt-report-wrap">',
+        f'<div class="tt-report-hdr"><div class="tt-report-title">✨ Gemini AI 深度研究報告</div>{stance_html}</div>',
+        f'<div class="tt-one-liner"><div class="tt-one-liner-lbl">核心結論</div>'
+        f'<div class="tt-one-liner-txt">{_esc(parsed.get("one_liner", ""))}</div></div>',
+    ]
+
     args = parsed.get("core_arguments", [])
     if args:
-        li_html = "".join(f"<li>{_esc(a)}</li>" for a in args)
-        st.markdown(
-            f'<div class="tt-section"><h4>📌 主要論述與因果邏輯</h4>'
-            f'<ul style="margin:0;padding-left:1.2rem">{li_html}</ul></div>',
-            unsafe_allow_html=True,
+        arg_cards = "".join(
+            f'<div class="tt-arg-item"><span class="tt-arg-num">{i:02d}</span>{_esc(a)}</div>'
+            for i, a in enumerate(args, 1)
         )
+        parts.append(f'<div class="tt-sub-h">📌 深度主要論述</div><div class="tt-arg-list">{arg_cards}</div>')
+
+    kdp = parsed.get("key_data_points", [])
+    if kdp:
+        chips_html = "".join(f'<div class="tt-data-chip">📊 {_esc(x)}</div>' for x in kdp if str(x).strip())
+        if chips_html:
+            parts.append(f'<div class="tt-sub-h">📈 關鍵數據與價位</div><div class="tt-data-grid">{chips_html}</div>')
 
     td = parsed.get("trading_details", {})
     if td:
-        st.markdown(
-            f'<div class="tt-section"><h4>🎯 交易延伸細節</h4>'
-            f'<div><b>• 標的與產業鏈：</b>{_esc(td.get("targets_and_sectors", "—"))}</div>'
-            f'<div style="margin-top:6px"><b>• 交易策略與心法：</b>{_esc(td.get("strategy_and_mindset", "—"))}</div>'
-            f'<div style="margin-top:6px"><b>• 風險與反面情境：</b>{_esc(td.get("risks_and_counterpoints", "—"))}</div>'
-            f'</div>',
-            unsafe_allow_html=True,
+        parts.append(
+            '<div class="tt-sub-h">🎯 實戰交易延伸細節</div>'
+            '<div class="tt-detail-grid">'
+            f'<div class="tt-detail-card c-gold"><span class="tt-detail-lbl" style="color:#f0cf7d">標的與產業鏈</span>{_esc(td.get("targets_and_sectors", "—"))}</div>'
+            f'<div class="tt-detail-card c-blue"><span class="tt-detail-lbl" style="color:#7dd3fc">交易策略與心法</span>{_esc(td.get("strategy_and_mindset", "—"))}</div>'
+            f'<div class="tt-detail-card c-red"><span class="tt-detail-lbl" style="color:#ff808b">風險與反面情境</span>{_esc(td.get("risks_and_counterpoints", "—"))}</div>'
+            '</div>'
         )
+
+    chk = parsed.get("actionable_checklist", [])
+    if chk:
+        chk_html = "".join(f'<div class="tt-check-item">✅ {_esc(c)}</div>' for c in chk if str(c).strip())
+        if chk_html:
+            parts.append(f'<div class="tt-sub-h">🧭 本週／盤中實戰追蹤清單</div>{chk_html}')
+
+    parts.append('</div>')
+    st.markdown("".join(parts), unsafe_allow_html=True)
+
+    st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
+    re_col1, re_col2 = st.columns([2.4, 4.6], vertical_alignment="center")
+    if re_col1.button("🔄 以新版深度模式重新解析", key=f"redeep_{key_suffix}", use_container_width=True):
+        with st.spinner("正在呼叫 Gemini 以新版研究報告模式重新深度解析…"):
+            res = _analyze_now_in_app(v, pool)
+            if res:
+                v["summary_status"], v["ai_analysis"] = "ready", res
+                for item in st.session_state.get("tt_tracked" if pool == "tracked" else "tt_discovery", []):
+                    if item.get("video_id") == v["video_id"]:
+                        item["summary_status"], item["ai_analysis"] = "ready", res
+                        break
+                st.rerun(scope="fragment")
+    re_col2.caption("若此片為舊版精簡摘要，可按左側按鈕立刻升級為含關鍵數據與追蹤清單的深度報告。")
 
     with st.expander("▶ 頁內直接觀看原片", expanded=False):
         st.video(v["url"])
@@ -3802,17 +4505,15 @@ def _render_admin_tab(tr_all: list, di_all: list):
 
 @st.fragment
 def _tantan_fragment():
-    top_l, top_r = st.columns([5, 1.5], vertical_alignment="center")
-    top_l.markdown(
-        "<div class='fl-h'>🔥 財經探探<small>追蹤高手預先濃縮秒展開 ｜ 5 日活躍 EMA 防同溫層探索 ｜ 超過 60 分鐘自動改用提示詞</small></div>",
-        unsafe_allow_html=True,
-    )
-    if top_r.button("🔄 同步最新片單", key="tt_reload_btn", use_container_width=True):
-        _load_tantan_state(force_reload=True)
-        st.session_state["tt_expanded_vid"] = None
-        st.rerun(scope="fragment")
-
     if not _load_tantan_state(force_reload=False):
+        top_l, top_r = st.columns([5.2, 1.3], vertical_alignment="center")
+        top_l.markdown(
+            "<div class='fl-h'>財經探探<small>追蹤高手預先濃縮 ｜ 5 日活躍 EMA 防同溫層探索 ｜ 獨立提示詞複製</small></div>",
+            unsafe_allow_html=True,
+        )
+        if top_r.button("🔄 同步最新片單", key="tt_reload_btn_err", use_container_width=True):
+            _load_tantan_state(force_reload=True)
+            st.rerun(scope="fragment")
         err_detail = st.session_state.get("tt_last_err", "")
         st.warning(
             f"尚未連線至 `data` 分支資料庫。\n\n"
@@ -3833,151 +4534,166 @@ def _tantan_fragment():
     )
     fav_list.sort(key=lambda x: int(x.get("published_ts") or 0), reverse=True)
 
-    sub = pick(
-        "探探模式",
-        [
-            f"📌 追蹤快滑 ({len(tr_queue)})",
-            f"🧭 AI 探索 ({len(di_queue)})",
-            f"⭐ 收藏精選夾 ({len(fav_list)})",
-            "⚙️ 詞庫與黑名單",
-        ],
-        "tt_subtab",
-    )
-    st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+    # 頂部子列：標題 + 模式切換 + 同步按鈕（完全對齊設計圖）
+    h_l, h_m, h_r = st.columns([1.8, 5.2, 1.5], vertical_alignment="center")
+    h_l.markdown("<div class='fl-h' style='margin:0'>財經探探</div>", unsafe_allow_html=True)
+    with h_m:
+        sub = pick(
+            "探探模式",
+            [
+                f"📌 追蹤快滑 ({len(tr_queue)})",
+                f"🧭 AI 探索 ({len(di_queue)})",
+                f"⭐ 收藏精選夾 ({len(fav_list)})",
+                "⚙️ 詞庫與黑名單",
+            ],
+            "tt_subtab",
+        )
+    if h_r.button("🔄 同步最新片單", key="tt_reload_btn", use_container_width=True):
+        _load_tantan_state(force_reload=True)
+        st.session_state["tt_expanded_vid"] = None
+        st.rerun(scope="fragment")
+
+    st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
 
     if sub.startswith("📌"):
         if not tr_queue:
             st.success("🎉 追蹤名單的新影片都滑完了！下個整點排程會自動補進新片。")
             return
         v = tr_queue[0]
-        is_expanded = (st.session_state.get("tt_expanded_vid") == v["video_id"])
-        ch_lbl = "📑 原片章節時間軸" if bool(v.get("has_chapters")) else "📝 影片簡介摘要"
+        ch_lbl = "📑 章節時間軸" if bool(v.get("has_chapters")) else "📝 影片簡介摘要"
         st_code = v.get("summary_status", "pending")
         if st_code == "too_long":
-            long_badge = "<span class='badge-hot'>🎙️ 長片 &gt;60分｜提示詞模式</span>"
+            long_badge = "<span class='badge-hot'>🎙️ 長片 &gt;60分</span>"
         elif st_code == "ready":
-            long_badge = "<span class='badge-ir'>⚡ AI 論述已就緒</span>"
+            long_badge = "<span class='badge-ir'>⚡ AI 報告就緒</span>"
         else:
-            long_badge = "<span class='badge'>⏳ 待補濃縮</span>"
+            long_badge = "<span class='badge-muted'>⏳ 待補濃縮</span>"
 
-        st.markdown(
-            f'<div class="tt-shell">'
-            f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">⏱ {_esc(v.get("duration_str", ""))}</span></div>'
-            f'<div class="tt-body">'
-            f'<div class="tt-meta"><span class="badge">{_esc(v.get("category", ""))}</span><span class="badge">{_esc(v.get("channel", ""))}</span>{long_badge}<span>🕒 {_esc(v.get("published_tw", ""))}</span><span>📦 剩餘 {len(tr_queue)} 張</span></div>'
-            f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
-            f'<div style="font-size:.86rem;color:#FFC83D;font-weight:800;margin-bottom:4px">{ch_lbl}</div>'
-            f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
-            f'</div></div>',
-            unsafe_allow_html=True,
-        )
-
-        st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
-        if not is_expanded:
-            _, b1, b2, _ = st.columns([1.2, 2.5, 2.5, 1.2])
-            if b1.button("❌ 左滑不想看", key="tt_btn_pass", use_container_width=True):
+        # 設計圖左右雙欄：左欄 38% 影片卡片與操作鍵 ｜ 右欄 62% 大字體 Gemini 深度研究報告
+        col_left, col_right = st.columns([3.8, 6.2], gap="large")
+        with col_left:
+            st.markdown(
+                f'<div class="tt-card">'
+                f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">{_esc(v.get("duration_str", ""))}</span></div>'
+                f'<div class="tt-card-body">'
+                f'<div class="tt-meta"><span class="badge">{_esc(v.get("category", ""))}</span><span class="badge-muted">{_esc(v.get("channel", ""))}</span>{long_badge}<span>{_esc(v.get("published_tw", ""))}</span><span>剩餘 {len(tr_queue)} 張</span></div>'
+                f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
+                f'<div class="tt-ch-hdr">{ch_lbl}</div>'
+                f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
+                f'</div></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+            b1, b2, b3 = st.columns(3)
+            if b1.button("✕ 左滑不想看", key="tt_btn_pass", use_container_width=True):
                 v["status"] = "passed"
                 v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
                 _sync_swipe_to_db("tracked", v["video_id"], "passed")
                 st.rerun(scope="fragment")
-            if b2.button("❤️ 右滑看主要論述", key="tt_btn_like", use_container_width=True):
-                st.session_state["tt_expanded_vid"] = v["video_id"]
+            if b2.button("⭐ 存入精華庫", key="tt_btn_fav", use_container_width=True):
+                v["status"], v["saved_fav"] = "liked", True
+                v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=True)
                 st.rerun(scope="fragment")
-        else:
-            _, mid, _ = st.columns([0.8, 6.4, 0.8])
-            with mid:
-                _render_analysis_blocks(v, "tracked", f"tr_{v['video_id']}")
-                st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
-                a1, a2, a3 = st.columns(3)
-                if a1.button("⭐ 存進精華庫並下一張", key="tt_btn_fav", use_container_width=True):
-                    v["status"], v["saved_fav"] = "liked", True
-                    v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
-                    st.session_state["tt_expanded_vid"] = None
-                    _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=True)
-                    st.rerun(scope="fragment")
-                a2.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
-                if a3.button("➡ 看完，下一張卡片", key="tt_btn_pass", use_container_width=True):
-                    v["status"], v["saved_fav"] = "liked", False
-                    v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
-                    st.session_state["tt_expanded_vid"] = None
-                    _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=False)
-                    st.rerun(scope="fragment")
+            if b3.button("下一張 →", key="tt_btn_next", use_container_width=True):
+                v["status"], v["saved_fav"] = "liked", False
+                v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=False)
+                st.rerun(scope="fragment")
+
+            st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
+            u1, u2 = st.columns([1.35, 1])
+            with u1:
+                _render_copy_prompt_button(v, label="📋 複製提示詞")
+            with u2:
+                st.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
+
+        with col_right:
+            _render_analysis_blocks(v, "tracked", f"tr_{v['video_id']}")
 
     elif sub.startswith("🧭"):
         if not di_queue:
             st.info("🧭 目前探索池卡片已滑完！排程將於每日 07:00 / 13:00 / 20:00 自動補充新題材。")
             return
         v = di_queue[0]
-        ch_lbl = "📑 原片章節時間軸" if bool(v.get("has_chapters")) else "📝 影片簡介摘要"
-        long_tag = "<span class='badge-hot'>🎙️ 長片 &gt;60分</span>" if v.get("summary_status") == "too_long" else "<span class='badge'>收藏後整點自動濃縮</span>"
+        ch_lbl = "📑 章節時間軸" if bool(v.get("has_chapters")) else "📝 影片簡介摘要"
+        long_tag = "<span class='badge-hot'>🎙️ 長片 &gt;60分</span>" if v.get("summary_status") == "too_long" else "<span class='badge-muted'>收藏後整點自動濃縮</span>"
 
-        st.markdown(
-            f'<div class="tt-shell">'
-            f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">⏱ {_esc(v.get("duration_str", ""))}</span></div>'
-            f'<div class="tt-body">'
-            f'<div class="tt-meta"><span class="badge-ir">{_esc(v.get("source_tag", "AI 探索"))}</span><span class="badge">{_esc(v.get("channel", ""))}</span>{long_tag}<span>🕒 {_esc(v.get("published_tw", ""))}</span><span>📦 剩餘 {len(di_queue)} 張</span></div>'
-            f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
-            f'<div style="font-size:.86rem;color:#FFC83D;font-weight:800;margin-bottom:4px">{ch_lbl}</div>'
-            f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
-            f'</div></div>',
-            unsafe_allow_html=True,
-        )
+        _, mid, _ = st.columns([1.2, 5.6, 1.2])
+        with mid:
+            st.markdown(
+                f'<div class="tt-card">'
+                f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">{_esc(v.get("duration_str", ""))}</span></div>'
+                f'<div class="tt-card-body">'
+                f'<div class="tt-meta"><span class="badge-ir">{_esc(v.get("source_tag", "AI 探索"))}</span><span class="badge-muted">{_esc(v.get("channel", ""))}</span>{long_tag}<span>{_esc(v.get("published_tw", ""))}</span><span>剩餘 {len(di_queue)} 張</span></div>'
+                f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
+                f'<div class="tt-ch-hdr">{ch_lbl}</div>'
+                f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
+                f'</div></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
+            b1, b2 = st.columns(2)
+            if b1.button("✕ 左滑不想看", key="tt_btn_pass", use_container_width=True):
+                now_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                v["status"], v["swiped_at"] = "passed", now_str
+                for kr in st.session_state.get("tt_keywords", []):
+                    if kr.get("keyword") == v.get("source_keyword"):
+                        kr["weight"] = round(max(0.0, float(kr.get("weight") or 5.0) - 3.0), 2)
+                        kr["passes"] = int(kr.get("passes") or 0) + 1
+                cid = v.get("channel_id", "")
+                if cid:
+                    bl_local = st.session_state.setdefault("tt_blacklist", [])
+                    hit = next((b for b in bl_local if b.get("channel_id") == cid), None)
+                    if hit:
+                        hit["pass_count"] = int(hit.get("pass_count") or 0) + 1
+                        hit["is_blocked"] = hit["pass_count"] >= 3
+                        hit["updated_at"] = now_str
+                    else:
+                        bl_local.append({
+                            "channel_id": cid, "channel_name": v.get("channel", ""),
+                            "pass_count": 1, "is_blocked": False, "updated_at": now_str,
+                        })
+                _sync_swipe_to_db(
+                    "discovery", v["video_id"], "passed",
+                    src_keyword=v.get("source_keyword", ""),
+                    channel_id=cid,
+                    channel_name=v.get("channel", ""),
+                )
+                st.rerun(scope="fragment")
+            if b2.button("⭐ 收入收藏夾", key="tt_btn_fav", use_container_width=True):
+                next_sum = "too_long" if v.get("summary_status") == "too_long" else "pending"
+                v["status"], v["summary_status"] = "bookmarked", next_sum
+                v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                for kr in st.session_state.get("tt_keywords", []):
+                    if kr.get("keyword") == v.get("source_keyword"):
+                        kr["weight"] = round(min(20.0, float(kr.get("weight") or 5.0) + 6.0), 2)
+                        kr["likes"] = int(kr.get("likes") or 0) + 1
+                _sync_swipe_to_db(
+                    "discovery", v["video_id"], "bookmarked",
+                    summary_status=next_sum, src_keyword=v.get("source_keyword", ""),
+                )
+                st.rerun(scope="fragment")
 
-        st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
-        _, b1, b2, _ = st.columns([1.2, 2.5, 2.5, 1.2])
-        if b1.button("❌ 左滑不想看", key="tt_btn_pass", use_container_width=True):
-            now_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
-            v["status"], v["swiped_at"] = "passed", now_str
-            for kr in st.session_state.get("tt_keywords", []):
-                if kr.get("keyword") == v.get("source_keyword"):
-                    kr["weight"] = round(max(0.0, float(kr.get("weight") or 5.0) - 3.0), 2)
-                    kr["passes"] = int(kr.get("passes") or 0) + 1
-            cid = v.get("channel_id", "")
-            if cid:
-                bl_local = st.session_state.setdefault("tt_blacklist", [])
-                hit = next((b for b in bl_local if b.get("channel_id") == cid), None)
-                if hit:
-                    hit["pass_count"] = int(hit.get("pass_count") or 0) + 1
-                    hit["is_blocked"] = hit["pass_count"] >= 3
-                    hit["updated_at"] = now_str
-                else:
-                    bl_local.append({
-                        "channel_id": cid, "channel_name": v.get("channel", ""),
-                        "pass_count": 1, "is_blocked": False, "updated_at": now_str,
-                    })
-            _sync_swipe_to_db(
-                "discovery", v["video_id"], "passed",
-                src_keyword=v.get("source_keyword", ""),
-                channel_id=cid,
-                channel_name=v.get("channel", ""),
-            )
-            st.rerun(scope="fragment")
-        if b2.button("⭐ 右滑收入收藏夾", key="tt_btn_fav", use_container_width=True):
-            next_sum = "too_long" if v.get("summary_status") == "too_long" else "pending"
-            v["status"], v["summary_status"] = "bookmarked", next_sum
-            v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
-            for kr in st.session_state.get("tt_keywords", []):
-                if kr.get("keyword") == v.get("source_keyword"):
-                    kr["weight"] = round(min(20.0, float(kr.get("weight") or 5.0) + 6.0), 2)
-                    kr["likes"] = int(kr.get("likes") or 0) + 1
-            _sync_swipe_to_db(
-                "discovery", v["video_id"], "bookmarked",
-                summary_status=next_sum, src_keyword=v.get("source_keyword", ""),
-            )
-            st.rerun(scope="fragment")
+            st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
+            u1, u2 = st.columns([1.35, 1])
+            with u1:
+                _render_copy_prompt_button(v, label="📋 複製提示詞")
+            with u2:
+                st.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
 
     elif sub.startswith("⭐"):
         if not fav_list:
-            st.info("⭐ 收藏夾目前是空的，去「AI 探索」右滑收藏或從「追蹤快滑」存進精華吧！")
+            st.info("⭐ 收藏夾目前是空的，去「AI 探索」收入收藏夾或從「追蹤快滑」存入精華庫吧！")
             return
         for idx, v in enumerate(fav_list):
             st_code = v.get("summary_status", "pending")
             status_badge = "✅ 論述已就緒" if st_code == "ready" else ("🎙️ 長片提示詞模式" if st_code == "too_long" else "⏳ 等待整點解析")
-            with st.expander(f"[{status_badge}] {v.get('channel', '')}｜{v.get('title', '')} (⏱ {v.get('duration_str', '')})", expanded=(idx == 0)):
+            with st.expander(f"[{status_badge}] {v.get('channel', '')}｜{v.get('title', '')} ({v.get('duration_str', '')})", expanded=(idx == 0)):
                 st.caption(f"發布時間：{v.get('published_tw', '')} ｜ 來源：{v.get('category') or v.get('source_tag', '')}")
                 if st_code == "pending":
-                    c_now, c_orig, c_rm = st.columns([1.2, 1.2, 1])
-                    if c_now.button("⚡ 不等整點，立即解析", key=f"now_{v['video_id']}_{idx}", use_container_width=True):
+                    c_now, c_cp, c_orig, c_rm = st.columns([1.3, 1.3, 1.1, 1])
+                    if c_now.button("⚡ 立即深度解析", key=f"now_{v['video_id']}_{idx}", use_container_width=True):
                         with st.spinner("正在呼叫 Gemini 深度拆解影片論述…"):
                             parsed = _analyze_now_in_app(v, v["_pool"])
                             if parsed:
@@ -3987,7 +4703,9 @@ def _tantan_fragment():
                                         item["summary_status"], item["ai_analysis"] = "ready", parsed
                                         break
                                 st.rerun(scope="fragment")
-                    c_orig.link_button("↗ 直接看 YouTube 原片", v["url"], use_container_width=True)
+                    with c_cp:
+                        _render_copy_prompt_button(v, label="📋 複製提示詞")
+                    c_orig.link_button("↗ YouTube 原片", v["url"], use_container_width=True)
                     if c_rm.button("🗑️ 移出收藏夾", key=f"rmfav_{v['video_id']}_{idx}", use_container_width=True):
                         if v["_pool"] == "tracked":
                             for item in tr_all:
@@ -4002,9 +4720,12 @@ def _tantan_fragment():
                         st.rerun(scope="fragment")
                 else:
                     _render_analysis_blocks(v, v["_pool"], f"fav_{v['video_id']}_{idx}")
-                    f1, f2 = st.columns([1.5, 1])
-                    f1.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
-                    if f2.button("🗑️ 移出收藏夾", key=f"rmfav_{v['video_id']}_{idx}", use_container_width=True):
+                    st.markdown("<div style='height:0.4rem'></div>", unsafe_allow_html=True)
+                    f1, f2, f3 = st.columns([1.4, 1.2, 1])
+                    with f1:
+                        _render_copy_prompt_button(v, label="📋 複製提示詞")
+                    f2.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
+                    if f3.button("🗑️ 移出收藏夾", key=f"rmfav_{v['video_id']}_{idx}", use_container_width=True):
                         if v["_pool"] == "tracked":
                             for item in tr_all:
                                 if item.get("video_id") == v["video_id"]:
@@ -4035,11 +4756,11 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   :root {
-    --bg: #0c0a12; --card: #15111c; --card2: #1e1829; --border: #332a47;
-    --gold: #FFC83D; --up: #ff4d5a; --dn: #22c55e; --short: #38bdf8;
-    --text: #f3f1fa; --muted: #a69ec0;
+    --bg: #090a0e; --card: #121318; --card2: #161820; --border: rgba(255,255,255,.09);
+    --gold: #e0b85c; --up: #ef4454; --dn: #22c55e; --short: #38bdf8;
+    --text: #f3f4f6; --muted: #8b93a3;
   }
-- { box-sizing: border-box; }
+* { box-sizing: border-box; }
   body {
     margin: 0; padding: 12px 14px 28px; background: var(--bg); color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
@@ -4051,21 +4772,21 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .setup-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
   .grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .pill-btn {
-    cursor: pointer; border: 1px solid #4c3e6b; background: #261e36; color: #fff;
+    cursor: pointer; border: 1px solid rgba(255,255,255,.13); background: #1c1e26; color: #fff;
     padding: 6px 12px; border-radius: 9px; font-size: .82rem; font-weight: 700;
     transition: all .15s; display: inline-flex; align-items: center; gap: 5px;
   }
-  .pill-btn:hover:not(:disabled) { background: #362b4d; border-color: var(--gold); transform: translateY(-1px); }
+  .pill-btn:hover:not(:disabled) { background: #252834; border-color: var(--gold); transform: translateY(-1px); }
   .pill-btn:disabled { opacity: .4; cursor: not-allowed; }
-  .pill-btn.gold { background: linear-gradient(135deg, #f59e0b, #FFC83D); color: #16111f; border-color: #FFC83D; }
+  .pill-btn.gold { background: #e0b85c; color: #111217; border-color: #e0b85c; }
   .pill-btn.long { background: linear-gradient(135deg, #dc2626, #ff4d5a); border-color: #ff4d5a; color: #fff; }
   .pill-btn.short { background: linear-gradient(135deg, #0284c7, #38bdf8); border-color: #38bdf8; color: #071320; }
-  .pill-btn.close { background: linear-gradient(135deg, #6d28d9, #8b5cf6); border-color: #a78bfa; color: #fff; }
+  .pill-btn.close { background: #2a2f3d; border-color: rgba(255,255,255,.18); color: #f3f4f6; }
   .pill-btn.next { background: linear-gradient(135deg, #16a34a, #22c55e); border-color: #4ade80; color: #052010; font-size: .92rem; padding: 8px 18px; }
   .pill-btn.active { background: var(--gold); color: #16111f; border-color: var(--gold); }
   .pill-btn.sm { padding: 3px 8px; font-size: .74rem; border-radius: 6px; }
   .inp {
-    background: #100c17; border: 1px solid #4c3e6b; color: #fff; border-radius: 8px;
+    background: #0e0f14; border: 1px solid rgba(255,255,255,.14); color: #fff; border-radius: 8px;
     padding: 5px 9px; font-size: .84rem; font-weight: 700; outline: none;
   }
   .inp:focus { border-color: var(--gold); }
@@ -4080,7 +4801,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .hud-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
   @media (max-width: 1100px) { .hud-grid { grid-template-columns: repeat(3, 1fr); } }
   .hud-card {
-    background: linear-gradient(180deg, #211a2e, #171221); border: 1px solid #382d4f;
+    background: #14161d; border: 1px solid rgba(255,255,255,.085);
     border-radius: 12px; padding: 9px 12px; position: relative; overflow: hidden;
   }
   .hud-card::before { content: ""; position: absolute; left: 0; top: 0; width: 4px; height: 100%; background: var(--gold); }
@@ -4093,10 +4814,10 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 
   .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
   @media (max-width: 980px) { .charts-grid { grid-template-columns: 1fr; } }
-  .chart-box { background: #000; border: 1px solid #352b4a; border-radius: 14px; overflow: hidden; position: relative; }
+  .chart-box { background: #000; border: 1px solid rgba(255,255,255,.09); border-radius: 14px; overflow: hidden; position: relative; }
   .chart-head {
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;
-    padding: 7px 12px; background: #14101d; border-bottom: 1px solid #2b233c; font-size: .85rem; font-weight: 800;
+    padding: 7px 12px; background: #14161d; border-bottom: 1px solid rgba(255,255,255,.08); font-size: .85rem; font-weight: 800;
   }
   .chart-stage { position: relative; width: 100%; height: 370px; overflow: hidden; }
   .chart-lg {
@@ -4162,7 +4883,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 
   .cockpit { display: grid; grid-template-columns: 1.45fr 1fr; gap: 12px; }
   @media (max-width: 1020px) { .cockpit { grid-template-columns: 1fr; } }
-  .cp-box { background: var(--card2); border: 1px solid #392e52; border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; }
+  .cp-box { background: var(--card2); border: 1px solid rgba(255,255,255,.09); border-radius: 13px; padding: 12px 14px; display: flex; flex-direction: column; }
   .cp-title { font-size: .88rem; font-weight: 800; color: var(--gold); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
   .order-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
   .field-mini { display: flex; flex-direction: column; gap: 3px; }
@@ -4176,29 +4897,29 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .grid-3 .pill-btn, .grid-alloc-btns .pill-btn, .grid-px-btns .pill-btn { width: 100%; justify-content: center; }
 
   .lev-quick-bar {
-    background: #130e1e; border: 1px solid #3f325c; border-radius: 10px;
+    background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 10px;
     padding: 7px 9px; margin-bottom: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   }
   .lev-quick-bar .lbl { font-size: .75rem; font-weight: 800; color: var(--gold); white-space: nowrap; }
 
-  .maint-wrap { margin-top: 6px; background: #100c17; border: 1px solid #382d4f; border-radius: 9px; padding: 8px 10px; }
-  .maint-track { height: 9px; background: #261e36; border-radius: 99px; overflow: hidden; margin-top: 5px; }
+  .maint-wrap { margin-top: 6px; background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 9px; padding: 8px 10px; }
+  .maint-track { height: 9px; background: #222530; border-radius: 99px; overflow: hidden; margin-top: 5px; }
   .maint-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #22c55e, #84cc16); transition: width .25s ease; }
   .maint-fill.warn { background: linear-gradient(90deg, #f59e0b, #f97316); }
   .maint-fill.danger { background: linear-gradient(90deg, #dc2626, #ff4d5a); }
 
   .pending-box {
-    margin-top: 8px; background: #100c17; border: 1px solid #382d4f; border-radius: 8px;
+    margin-top: 8px; background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 8px;
     padding: 6px 9px; font-size: .76rem; max-height: 82px; overflow-y: auto;
   }
   .event-feed {
     margin-top: 8px; flex: 1; min-height: 120px; max-height: 175px; overflow-y: auto; font-size: .78rem; line-height: 1.5;
-    background: #0d0a13; border: 1px solid #2b233c; border-radius: 8px; padding: 6px 10px; color: #d6d2e6;
+    background: #0c0d12; border: 1px solid rgba(255,255,255,.07); border-radius: 8px; padding: 6px 10px; color: #d6d2e6;
     font-variant-numeric: tabular-nums;
   }
 
   .result-banner {
-    display: none; background: linear-gradient(180deg, #1b1429, #130f1d);
+    display: none; background: #14161d;
     border: 1.5px solid var(--gold); border-radius: 16px; padding: 16px 18px; margin-bottom: 12px;
     box-shadow: 0 12px 32px rgba(0,0,0,.5);
   }
@@ -4210,24 +4931,24 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   }
   .kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
   @media (max-width: 1050px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
-  .kpi-card { background: #100c18; border: 1px solid #34294a; border-radius: 10px; padding: 8px 11px; }
+  .kpi-card { background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 8px 11px; }
   .kpi-lbl { font-size: .72rem; color: var(--muted); font-weight: 700; }
   .kpi-val { font-size: 1.2rem; font-weight: 900; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .kpi-sub { font-size: .71rem; color: #c7c1dc; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .eq-chart-wrap {
-    margin-top: 12px; background: #000; border: 1px solid #352b4a; border-radius: 12px;
+    margin-top: 12px; background: #000; border: 1px solid rgba(255,255,255,.09); border-radius: 12px;
     overflow: hidden; position: relative;
   }
   .eq-chart-head {
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-    padding: 7px 12px; background: #14101d; border-bottom: 1px solid #2b233c; font-size: .82rem; font-weight: 800;
+    padding: 7px 12px; background: #14161d; border-bottom: 1px solid rgba(255,255,255,.08); font-size: .82rem; font-weight: 800;
   }
   .eq-lg {
     position: absolute; left: 10px; top: 38px; z-index: 6; font-size: 11.5px; line-height: 1.5;
     color: #e6e2f5; pointer-events: none; text-shadow: 0 0 6px #000, 0 0 3px #000; font-variant-numeric: tabular-nums;
     max-width: calc(100% - 85px);
   }
-  .nav-tbl-wrap { margin-top: 12px; background: #100c18; border: 1px solid #34294a; border-radius: 12px; padding: 10px 12px; }
+  .nav-tbl-wrap { margin-top: 12px; background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 10px 12px; }
   tr.has-op td:first-child { border-left: 3px solid var(--gold); }
   tr.has-op { background: rgba(255, 200, 61, 0.04); }
   tr.has-cond-only td:first-child { border-left: 3px solid #a78bfa; }
@@ -4248,7 +4969,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   }
 
   table { width: 100%; border-collapse: collapse; font-size: .78rem; font-variant-numeric: tabular-nums; margin-top: 6px; }
-  th { background: #241c33; color: #d6d2e6; padding: 6px 8px; text-align: right; border-bottom: 1px solid #3c3057; position: sticky; top: 0; z-index: 2; }
+  th { background: #171921; color: #9ca3af; padding: 6px 8px; text-align: right; border-bottom: 1px solid rgba(255,255,255,.09); position: sticky; top: 0; z-index: 2; }
   th.c, td.c { text-align: center; }
   th.l, td.l { text-align: left; }
   td { padding: 5px 8px; text-align: right; border-bottom: 1px solid rgba(60,48,87,.45); vertical-align: top; }
@@ -4258,33 +4979,33 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 
   .float-win {
     display: none; position: fixed; top: 56px; left: calc(50% - 260px); width: 520px; max-width: 95vw;
-    z-index: 9999; background: rgba(23, 18, 34, 0.98); backdrop-filter: blur(12px);
+    z-index: 9999; background: rgba(18, 19, 25, 0.98); backdrop-filter: blur(12px);
     border: 1.5px solid var(--gold); border-radius: 15px;
     box-shadow: 0 18px 48px rgba(0,0,0,.78), 0 0 22px rgba(255,200,61,.18);
     overflow: hidden;
   }
   .fw-head {
     cursor: move; user-select: none; padding: 10px 14px;
-    background: linear-gradient(90deg, #271e3b, #1d162c);
-    border-bottom: 1px solid #41345e; display: flex; justify-content: space-between; align-items: center;
+    background: #171921;
+    border-bottom: 1px solid rgba(255,255,255,.1); display: flex; justify-content: space-between; align-items: center;
   }
   .fw-body { padding: 12px 14px; }
   .fw-stats {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px 10px;
-    background: #100c17; border: 1px solid #352b4a; border-radius: 10px; padding: 8px 10px;
+    background: #100c17; border: 1px solid rgba(255,255,255,.09); border-radius: 10px; padding: 8px 10px;
     font-size: .77rem; margin-bottom: 9px; font-variant-numeric: tabular-nums;
   }
   .fw-buckets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 9px; }
   .bkt-card {
-    background: #151021; border: 1px solid #392e52; border-radius: 8px; padding: 6px 8px;
+    background: #151021; border: 1px solid rgba(255,255,255,.09); border-radius: 8px; padding: 6px 8px;
     font-size: .74rem; line-height: 1.4; cursor: pointer; transition: all .15s;
   }
-  .bkt-card.sel { border-color: var(--gold); background: #261d3a; box-shadow: 0 0 0 1px rgba(255,200,61,.45); }
+  .bkt-card.sel { border-color: var(--gold); background: rgba(224,184,92,.14); box-shadow: 0 0 0 1px rgba(255,200,61,.45); }
   .bkt-card.empty { opacity: .42; cursor: default; }
   .fw-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-bottom: 10px; }
   .fw-cond-list {
     margin-top: 9px; max-height: 120px; overflow-y: auto; background: #100c17;
-    border: 1px solid #352b4a; border-radius: 9px; padding: 6px 9px; font-size: .75rem;
+    border: 1px solid rgba(255,255,255,.09); border-radius: 9px; padding: 6px 9px; font-size: .75rem;
   }
   .cond-row {
     display: flex; justify-content: space-between; align-items: center; gap: 6px;
@@ -6758,8 +7479,14 @@ def practice_page():
 
 # ───────────────────────── 頂部導覽列與主程式入口 ─────────────────────────
 with st.container(key="nav"):
-    nl, nr = st.columns([5, 5], vertical_alignment="center")
-    nl.markdown("<h1>📈 破產後重生之我要靠量化交易發財</h1>", unsafe_allow_html=True)
+    nl, nr = st.columns([5.2, 4.8], vertical_alignment="center")
+    nl.markdown(
+        '<div class="brand-wrap">'
+        '<div class="brand-title">📈 破產後重生之我要靠量化交易發財</div>'
+        '<div class="brand-sub">QUANTITATIVE TRADING WORKSTATION</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
     with nr:
         page = pick("導覽", ["大盤", "策略", "匯率", "探探", "練習"], "nav_page")
 
