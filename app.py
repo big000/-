@@ -220,6 +220,56 @@ if "--worker" in sys.argv:
                     print(f"[Warn] yt_subs failed: {e}")
             return out
 
+        def _safe_parse_ai_json(raw_txt):
+            if not raw_txt:
+                return None, "空白回應"
+            s = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw_txt).strip(), flags=re.S | re.I).strip()
+            a, b = s.find("{"), s.rfind("}")
+            if a != -1 and b != -1 and b > a:
+                s = s[a:b + 1]
+            # 嘗試直接解析
+            for cand in (s, re.sub(r",\s*([}\]])", r"\1", s)):
+                try:
+                    obj = json.loads(cand, strict=False)
+                    if isinstance(obj, dict):
+                        return obj, ""
+                except Exception:
+                    pass
+            # 自動修復常見漏逗號（例如行尾 " 或 ] 或 } 換行後直接接 " 或 {）
+            repaired = re.sub(r",\s*([}\]])", r"\1", s)
+            repaired = re.sub(r'("\s*)\n(\s*")', r'\1,\n\2', repaired)
+            repaired = re.sub(r'(\]\s*)\n(\s*")', r'\1,\n\2', repaired)
+            repaired = re.sub(r'(\}\s*)\n(\s*")', r'\1,\n\2', repaired)
+            try:
+                obj = json.loads(repaired, strict=False)
+                if isinstance(obj, dict):
+                    return obj, ""
+            except Exception as e:
+                return None, str(e)
+            return None, "非 JSON 物件"
+
+        def _ai_response_schema():
+            return types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "one_liner": types.Schema(type=types.Type.STRING),
+                    "market_stance": types.Schema(type=types.Type.STRING),
+                    "core_arguments": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                    "key_data_points": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                    "trading_details": types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            "targets_and_sectors": types.Schema(type=types.Type.STRING),
+                            "strategy_and_mindset": types.Schema(type=types.Type.STRING),
+                            "risks_and_counterpoints": types.Schema(type=types.Type.STRING),
+                        },
+                        required=["targets_and_sectors", "strategy_and_mindset", "risks_and_counterpoints"],
+                    ),
+                    "actionable_checklist": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                },
+                required=["one_liner", "market_stance", "core_arguments", "key_data_points", "trading_details", "actionable_checklist"],
+            )
+
         def gemini_analyze(url, title, hint):
             if not gemini_key:
                 return None
@@ -232,6 +282,7 @@ if "--worker" in sys.argv:
 - 嚴禁空泛概括或只看標題臆測，必須忠實還原影片內講者的邏輯推演、舉例與實證數據。
 - 每個論述點請寫足 90～150 字，清楚交代「背景現象 → 因果傳導機制 → 對盤勢或資金面的實質影響」。
 - 所有提及的數字、價位、日期、指標水位（如殖利率、匯率、均線、EPS、本益比、外資期貨空單、融資維持率等）務必精準保留。
+- 內文引號一律使用中文全形「」或『』，避免使用半形雙引號。
 
 請嚴格輸出 JSON（不要額外廢話）：
 {{
@@ -261,6 +312,7 @@ if "--worker" in sys.argv:
     "本週／盤中可直接追蹤驗證的觀察項目 3"
   ]
 }}"""
+            schema = _ai_response_schema()
             candidates = [GEMINI_MODEL]
             for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
                 if m_cand not in candidates:
@@ -270,11 +322,33 @@ if "--worker" in sys.argv:
                     resp = client.models.generate_content(
                         model=m_name,
                         contents=types.Content(parts=[types.Part(file_data=types.FileData(file_uri=url)), types.Part(text=prompt)]),
-                        config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.25),
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=schema,
+                            temperature=0.2,
+                            max_output_tokens=4096,
+                        ),
                     )
-                    raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
-                    parsed = json.loads(raw)
-                    return parsed if ("one_liner" in parsed and "core_arguments" in parsed) else None
+                    parsed, perr = _safe_parse_ai_json(resp.text)
+                    if parsed and ("one_liner" in parsed and "core_arguments" in parsed):
+                        return parsed
+                    # 若仍解析失敗，用極快純文字修復一次
+                    if resp.text:
+                        fix_resp = client.models.generate_content(
+                            model=m_name,
+                            contents="請將以下不完整的 JSON 修正為完全合法且結構不變的 JSON（內文引號改用「」）：\n\n" + resp.text,
+                            config=types.GenerateContentConfig(
+                                response_mime_type="application/json",
+                                response_schema=schema,
+                                temperature=0.0,
+                                max_output_tokens=4096,
+                            ),
+                        )
+                        parsed2, _ = _safe_parse_ai_json(fix_resp.text)
+                        if parsed2 and ("one_liner" in parsed2 and "core_arguments" in parsed2):
+                            return parsed2
+                    print(f"[Warn] Gemini JSON parse failed {url} ({m_name}): {perr}")
+                    continue
                 except Exception as e:
                     if "404" in str(e) or "NOT_FOUND" in str(e):
                         print(f"[Warn] Model {m_name} not found, trying fallback...")
@@ -4373,8 +4447,62 @@ def _set_channel_block_in_db(channel_id: str, channel_name: str, is_blocked: boo
     return ok
 
 
+def _safe_parse_ai_json(raw_txt: str) -> tuple[dict | None, str]:
+    """多層容錯 JSON 解析器：自動修補漏逗號、尾逗號、Markdown 圍欄與非標準換行。"""
+    if not raw_txt:
+        return None, "Gemini 回傳空白內容"
+    s = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw_txt).strip(), flags=re.S | re.I).strip()
+    a, b = s.find("{"), s.rfind("}")
+    if a != -1 and b != -1 and b > a:
+        s = s[a:b + 1]
+
+    for cand in (s, re.sub(r",\s*([}\]])", r"\1", s)):
+        try:
+            obj = json.loads(cand, strict=False)
+            if isinstance(obj, dict):
+                return obj, ""
+        except Exception:
+            pass
+
+    # 修補常見漏逗號（例如陣列元素或鍵值行末忘記加逗號）
+    repaired = re.sub(r",\s*([}\]])", r"\1", s)
+    repaired = re.sub(r'("\s*)\n(\s*")', r'\1,\n\2', repaired)
+    repaired = re.sub(r'(\]\s*)\n(\s*")', r'\1,\n\2', repaired)
+    repaired = re.sub(r'(\}\s*)\n(\s*")', r'\1,\n\2', repaired)
+    try:
+        obj = json.loads(repaired, strict=False)
+        if isinstance(obj, dict):
+            return obj, ""
+    except Exception as e:
+        return None, str(e)
+    return None, "回傳內容不是有效 JSON 物件"
+
+
+def _build_app_ai_schema():
+    return _genai_types.Schema(
+        type=_genai_types.Type.OBJECT,
+        properties={
+            "one_liner": _genai_types.Schema(type=_genai_types.Type.STRING),
+            "market_stance": _genai_types.Schema(type=_genai_types.Type.STRING),
+            "core_arguments": _genai_types.Schema(type=_genai_types.Type.ARRAY, items=_genai_types.Schema(type=_genai_types.Type.STRING)),
+            "key_data_points": _genai_types.Schema(type=_genai_types.Type.ARRAY, items=_genai_types.Schema(type=_genai_types.Type.STRING)),
+            "trading_details": _genai_types.Schema(
+                type=_genai_types.Type.OBJECT,
+                properties={
+                    "targets_and_sectors": _genai_types.Schema(type=_genai_types.Type.STRING),
+                    "strategy_and_mindset": _genai_types.Schema(type=_genai_types.Type.STRING),
+                    "risks_and_counterpoints": _genai_types.Schema(type=_genai_types.Type.STRING),
+                },
+                required=["targets_and_sectors", "strategy_and_mindset", "risks_and_counterpoints"],
+            ),
+            "actionable_checklist": _genai_types.Schema(type=_genai_types.Type.ARRAY, items=_genai_types.Schema(type=_genai_types.Type.STRING)),
+        },
+        required=["one_liner", "market_stance", "core_arguments", "key_data_points", "trading_details", "actionable_checklist"],
+    )
+
+
 def _run_gemini_analysis_raw(v: dict, api_key: str, primary_model: str) -> tuple[dict | None, str]:
-    """純 Python 背景執行用 Gemini 解析函式（不碰 st.*）。"""
+    """純 Python 背景執行用 Gemini 解析函式（強制 response_schema 結構化輸出 ＋ 多層 JSON 自動修復）。"""
     if _genai is None or _genai_types is None:
         return None, "尚未安裝 `google-genai` 套件，請先在 `requirements.txt` 加上 `google-genai` 後重新部署。"
     if not api_key:
@@ -4387,6 +4515,7 @@ def _run_gemini_analysis_raw(v: dict, api_key: str, primary_model: str) -> tuple
 - 嚴禁空泛概括或只看標題臆測，必須忠實還原影片內講者的邏輯推演、舉例與實證數據。
 - 每個論述點請寫足 90～150 字，清楚交代「背景現象 → 因果傳導機制 → 對盤勢或資金面的實質影響」。
 - 所有提及的數字、價位、日期、指標水位（如殖利率、匯率、均線、EPS、本益比、外資期貨空單、融資維持率等）務必精準保留。
+- 內文引號一律使用中文全形「」或『』，切勿使用半形雙引號。
 
 請嚴格輸出 JSON（不要額外廢話）：
 {{
@@ -4416,12 +4545,12 @@ def _run_gemini_analysis_raw(v: dict, api_key: str, primary_model: str) -> tuple
     "本週／盤中可直接追蹤驗證的觀察項目 3"
   ]
 }}"""
+    schema = _build_app_ai_schema()
     model_candidates = [primary_model]
     for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
         if m_cand not in model_candidates:
             model_candidates.append(m_cand)
 
-    resp = None
     last_err = ""
     for m_name in model_candidates:
         try:
@@ -4433,24 +4562,51 @@ def _run_gemini_analysis_raw(v: dict, api_key: str, primary_model: str) -> tuple
                         _genai_types.Part(text=prompt),
                     ]
                 ),
-                config=_genai_types.GenerateContentConfig(response_mime_type="application/json", temperature=0.25),
+                config=_genai_types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=schema,
+                    temperature=0.2,
+                    max_output_tokens=4096,
+                ),
             )
-            break
         except Exception as e_try:
             last_err = str(e_try)
             if "404" in last_err or "NOT_FOUND" in last_err:
                 continue
             return None, last_err
 
-    if resp is None:
-        return None, last_err or "Gemini 無回應"
+        raw_text = (resp.text or "").strip()
+        parsed, perr = _safe_parse_ai_json(raw_text)
+        if parsed and ("one_liner" in parsed or "core_arguments" in parsed):
+            return parsed, ""
 
-    try:
-        raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
-        parsed = json.loads(raw)
-        return parsed, ""
-    except Exception as e:
-        return None, f"回傳 JSON 解析失敗：{e}"
+        # 第二層自癒：若模型仍產生語法瑕疵，改用純文字極速修復一次（不重新讀影片，約 1 秒）
+        if raw_text:
+            try:
+                fix_resp = client.models.generate_content(
+                    model=m_name,
+                    contents=(
+                        "以下是一段語法有瑕疵（可能漏逗號、未跳脫引號或截斷）的 JSON 報告。"
+                        "請原封不動保留所有中文內容與數據，將內文引號改為全形「」，修正成 100% 合法 JSON：\n\n"
+                        + raw_text
+                    ),
+                    config=_genai_types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema,
+                        temperature=0.0,
+                        max_output_tokens=4096,
+                    ),
+                )
+                parsed2, perr2 = _safe_parse_ai_json(fix_resp.text or "")
+                if parsed2 and ("one_liner" in parsed2 or "core_arguments" in parsed2):
+                    return parsed2, ""
+                last_err = f"回傳 JSON 解析失敗：{perr2 or perr}"
+            except Exception as e_fix:
+                last_err = f"回傳 JSON 解析失敗：{perr}（自動修復失敗：{e_fix}）"
+        else:
+            last_err = "Gemini 回傳空白內容"
+
+    return None, last_err or "Gemini 解析無回應"
 
 
 def _start_bg_analysis(v: dict, pool: str) -> bool:
@@ -4613,11 +4769,15 @@ def _render_bg_status_bar_body():
 
     for j in err_list:
         vid = j["video_id"]
-        e_l, e_r = st.columns([6.5, 1], vertical_alignment="center")
+        e_l, e_retry, e_r = st.columns([5.6, 1.15, 0.85], vertical_alignment="center")
         e_l.markdown(
             f'<div class="tt-bg-bar err" style="margin:0">❌ <b>解析失敗</b>【{_esc(j["video"].get("channel", ""))}】：{_esc(j.get("error", ""))}</div>',
             unsafe_allow_html=True,
         )
+        if e_retry.button("🔄 重試解析", key=f"bg_err_retry_{vid}", use_container_width=True):
+            _start_bg_analysis(j["video"], j.get("pool", "tracked"))
+            st.toast("🔄 已重新丟背景解析！")
+            st.rerun()
         if e_r.button("✕ 關閉", key=f"bg_err_dim_{vid}", use_container_width=True):
             with mgr["lock"]:
                 if vid in mgr["ai_jobs"]:
