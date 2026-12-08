@@ -78,7 +78,7 @@ if "--worker" in sys.argv:
             td = datetime.now(TZ_TW).strftime("%Y-%m-%d")
             return {
                 "updated_at": datetime.now(TZ_TW).strftime("%Y-%m-%d %H:%M:%S"),
-                "tracked_feed": [], "discovery_feed": [], "blacklist": [], "ir_archive_30d": [],
+                "tracked_feed": [], "discovery_feed": [], "favorites": [], "blacklist": [], "ir_archive_30d": [],
                 "keywords": [dict(k, likes=0, passes=0, last_decay_date=td, active=True) for k in INITIAL_KEYWORDS],
             }
 
@@ -100,12 +100,18 @@ if "--worker" in sys.argv:
 
         def load_db():
             ensure_branch()
-            r = requests.get(f"https://api.github.com/repos/{repo}/contents/{DB_PATH}", headers=gh_hdrs, params={"ref": DATA_BRANCH}, timeout=15)
+            hdrs_nc = dict(gh_hdrs, **{"Cache-Control": "no-cache"})
+            r = requests.get(f"https://api.github.com/repos/{repo}/contents/{DB_PATH}", headers=hdrs_nc, params={"ref": DATA_BRANCH}, timeout=15)
             if r.status_code == 404:
                 return default_db(), None
             r.raise_for_status()
             p = r.json()
-            db = json.loads(base64.b64decode(p["content"]).decode("utf-8"))
+            b64_content = p.get("content", "")
+            if not b64_content and p.get("sha"):
+                rb = requests.get(f"https://api.github.com/repos/{repo}/git/blobs/{p['sha']}", headers=hdrs_nc, timeout=15)
+                rb.raise_for_status()
+                b64_content = rb.json().get("content", "")
+            db = json.loads(base64.b64decode(b64_content).decode("utf-8"))
             base = default_db()
             for k, v in base.items():
                 db.setdefault(k, v)
@@ -411,7 +417,18 @@ if "--worker" in sys.argv:
             if res:
                 retry_tr[v["video_id"]] = res
             time.sleep(2.5)
-        for v in [x for x in db_snap["discovery_feed"] if x.get("status") == "bookmarked" and x.get("summary_status") == "pending"][:6]:
+        pending_fav_cands = []
+        seen_pf = set()
+        for src_list in (db_snap.get("favorites", []), db_snap["discovery_feed"]):
+            for x in src_list:
+                vid_x = x.get("video_id")
+                if not vid_x or vid_x in seen_pf:
+                    continue
+                is_fav_pending = (src_list is db_snap.get("favorites", []) or x.get("status") == "bookmarked")
+                if is_fav_pending and x.get("summary_status") in ("pending", "none", None):
+                    seen_pf.add(vid_x)
+                    pending_fav_cands.append(x)
+        for v in pending_fav_cands[:6]:
             if int(v.get("duration_sec") or 0) > MAX_AI_DUR:
                 fav_di[v["video_id"]] = ("too_long", None)
             else:
@@ -432,8 +449,19 @@ if "--worker" in sys.argv:
             for v in db["tracked_feed"]:
                 if v["video_id"] in retry_tr:
                     v["summary_status"], v["ai_analysis"] = "ready", retry_tr[v["video_id"]]
+                elif v["video_id"] in fav_di:
+                    v["summary_status"], obj = fav_di[v["video_id"]]
+                    if obj:
+                        v["ai_analysis"] = obj
             for v in db["discovery_feed"]:
                 if v["video_id"] in fav_di:
+                    v["summary_status"], obj = fav_di[v["video_id"]]
+                    if obj:
+                        v["ai_analysis"] = obj
+            for v in db.setdefault("favorites", []):
+                if v["video_id"] in retry_tr:
+                    v["summary_status"], v["ai_analysis"] = "ready", retry_tr[v["video_id"]]
+                elif v["video_id"] in fav_di:
                     v["summary_status"], obj = fav_di[v["video_id"]]
                     if obj:
                         v["ai_analysis"] = obj
@@ -582,7 +610,7 @@ if "--worker" in sys.argv:
     _run_background_worker()
     sys.exit(0)
 
-import os, io, csv, json, time, re, math, base64, html as html_lib, unicodedata
+import os, io, csv, json, time, re, math, base64, threading, html as html_lib, unicodedata
 try:
     from google import genai as _genai
     from google.genai import types as _genai_types
@@ -679,27 +707,29 @@ TW50_CONSTITUENTS = {
     "3661": ["世芯-KY", "世芯"],
 }
 
-# ───────────────────────── 全域樣式（霧面碳黑 × 內斂香檳金 機構級終端） ─────────────────────────
+# ───────────────────────── 全域樣式（明亮柔紫粉畫布 × 炭黑香檳金終端 × 暖白舒適閱讀卡） ─────────────────────────
 st.markdown("""<style>
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 
 :root{
-  --bg:#090a0e;
-  --surface:#121318;
-  --surface-2:#17181f;
-  --surface-3:#1c1e26;
-  --border:rgba(255,255,255,.085);
-  --border-strong:rgba(255,255,255,.14);
-  --gold:#e0b85c;
-  --gold-bright:#f0cf7d;
-  --gold-soft:rgba(224,184,92,.12);
-  --gold-border:rgba(224,184,92,.36);
-  --up:#ef4454;
-  --dn:#22c55e;
-  --cyan:#38bdf8;
-  --text:#f3f4f6;
-  --sub:#b8bec9;
-  --muted:#7d8594;
+  --canvas:linear-gradient(135deg,#f3e4f0 0%,#e7e3f6 52%,#f4efe4 100%);
+  --dark-card:#1e222d;
+  --dark-card-2:#272c3a;
+  --dark-border:rgba(255,255,255,.12);
+  --light-card:#fdfcfa;
+  --light-card-2:#f5f4f0;
+  --light-border:rgba(28,31,42,.11);
+  --gold:#d8ab43;
+  --gold-bright:#f2cb68;
+  --gold-deep:#9a6f10;
+  --gold-soft:rgba(216,171,67,.14);
+  --gold-border:rgba(216,171,67,.44);
+  --up:#e53948;
+  --dn:#16a34a;
+  --cyan:#0284c7;
+  --ink:#1a1d26;
+  --ink-sub:#4b5563;
+  --ink-muted:#6b7280;
 }
 
 header[data-testid=stHeader],footer,#MainMenu{display:none}
@@ -707,31 +737,31 @@ header[data-testid=stHeader],footer,#MainMenu{display:none}
 html,body,[data-testid="stAppViewContainer"]{
   font-family:"Plus Jakarta Sans","Noto Sans TC",-apple-system,BlinkMacSystemFont,"Microsoft JhengHei",sans-serif!important;
   font-size:16px;
-  color:var(--text);
+  color:var(--ink);
   -webkit-font-smoothing:antialiased;
 }
 
 .stApp{
-  background:#090a0e!important;
-  color:var(--text);
+  background:var(--canvas)!important;
+  color:var(--ink);
 }
 
 .block-container{padding:0!important;max-width:100%!important;overflow-x:hidden}
 
-/* 細緻暗黑捲軸 */
-::-webkit-scrollbar{width:6px;height:6px}
-::-webkit-scrollbar-track{background:#0d0e13}
-::-webkit-scrollbar-thumb{background:#2a2d38;border-radius:999px}
-::-webkit-scrollbar-thumb:hover{background:rgba(224,184,92,.55)}
+/* 細緻捲軸 */
+::-webkit-scrollbar{width:7px;height:7px}
+::-webkit-scrollbar-track{background:rgba(0,0,0,.04)}
+::-webkit-scrollbar-thumb{background:rgba(100,108,128,.35);border-radius:999px}
+::-webkit-scrollbar-thumb:hover{background:rgba(216,171,67,.7)}
 
-/* 頂部霧面吸頂導覽列 */
+/* 頂部炭黑香檳金吸頂導覽列 */
 .st-key-nav{
   position:sticky;top:0;z-index:99;
-  background:rgba(11,12,16,.94);
-  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  background:rgba(24,27,36,.96);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
   padding:.35rem 1.8rem!important;min-height:66px;display:flex;flex-direction:column;justify-content:center;
-  border-bottom:1px solid var(--border);
-  box-shadow:0 6px 24px rgba(0,0,0,.45);
+  border-bottom:2px solid rgba(216,171,67,.45);
+  box-shadow:0 6px 20px rgba(24,27,36,.22);
 }
 .st-key-nav [data-testid=stHorizontalBlock]{align-items:center!important;gap:1rem}
 .st-key-nav [data-testid=stColumn]{display:flex;align-items:center;min-height:58px}
@@ -744,71 +774,102 @@ html,body,[data-testid="stAppViewContainer"]{
   color:var(--gold-bright);font-size:1.28rem;font-weight:900;letter-spacing:.04em;line-height:1.25;
 }
 .brand-sub{
-  color:var(--muted);font-size:.68rem;font-weight:700;letter-spacing:.14em;
+  color:#9ca3af;font-size:.68rem;font-weight:700;letter-spacing:.14em;
   font-family:"JetBrains Mono",monospace;text-transform:uppercase;
 }
 
-/* 全站 segmented_control 霧面膠囊切換列 */
-[data-testid="stButtonGroup"]{
-  background:#111217!important;
-  border:1px solid var(--border-strong)!important;
+/* 導覽列與深色卡內的 segmented_control */
+.st-key-nav [data-testid="stButtonGroup"],
+.st-key-chart_card [data-testid="stButtonGroup"],
+.st-key-chart_card_s [data-testid="stButtonGroup"],
+.st-key-chart_card_fx [data-testid="stButtonGroup"]{
+  background:#13161e!important;
+  border:1px solid rgba(255,255,255,.15)!important;
   border-radius:11px!important;
-  padding:3px!important;
-  gap:3px!important;
+  padding:3px!important;gap:3px!important;
 }
-[data-testid="stButtonGroup"] button{
-  background:transparent!important;
-  color:#a8b0be!important;
-  border:1px solid transparent!important;
-  border-radius:8px!important;
-  font-weight:700!important;
-  font-size:.92rem!important;
-  padding:.34rem .88rem!important;
-  transition:all .15s ease!important;
+.st-key-nav [data-testid="stButtonGroup"] button,
+.st-key-chart_card [data-testid="stButtonGroup"] button,
+.st-key-chart_card_s [data-testid="stButtonGroup"] button,
+.st-key-chart_card_fx [data-testid="stButtonGroup"] button{
+  background:transparent!important;color:#cbd5e1!important;border:1px solid transparent!important;
+  border-radius:8px!important;font-weight:700!important;font-size:.92rem!important;padding:.34rem .88rem!important;
 }
-[data-testid="stButtonGroup"] button:hover{
-  background:rgba(255,255,255,.06)!important;
-  color:#ffffff!important;
+.st-key-nav [data-testid="stButtonGroup"] button:hover,
+.st-key-chart_card [data-testid="stButtonGroup"] button:hover,
+.st-key-chart_card_s [data-testid="stButtonGroup"] button:hover,
+.st-key-chart_card_fx [data-testid="stButtonGroup"] button:hover{
+  background:rgba(255,255,255,.09)!important;color:#ffffff!important;
 }
+
+/* 亮色卡內的 segmented_control（探探、法說會） */
+.st-key-tantan_card [data-testid="stButtonGroup"],
+.st-key-ir_card [data-testid="stButtonGroup"]{
+  background:#efede8!important;
+  border:1px solid rgba(28,31,42,.12)!important;
+  border-radius:11px!important;padding:3px!important;gap:3px!important;
+}
+.st-key-tantan_card [data-testid="stButtonGroup"] button,
+.st-key-ir_card [data-testid="stButtonGroup"] button{
+  background:transparent!important;color:#374151!important;border:1px solid transparent!important;
+  border-radius:8px!important;font-weight:700!important;font-size:.93rem!important;padding:.36rem .92rem!important;
+}
+.st-key-tantan_card [data-testid="stButtonGroup"] button:hover,
+.st-key-ir_card [data-testid="stButtonGroup"] button:hover{
+  background:rgba(28,31,42,.06)!important;color:#111827!important;
+}
+
+/* 全站 segmented_control 選中態：香檳金 */
 [data-testid="stButtonGroup"] button[kind="segmented_controlActive"],
 [data-testid="stButtonGroup"] button[aria-pressed="true"]{
-  background:var(--gold)!important;
-  color:#111217!important;
+  background:var(--gold-bright)!important;
+  color:#14161e!important;
   border-color:var(--gold)!important;
-  box-shadow:none!important;
+  box-shadow:0 2px 8px rgba(216,171,67,.32)!important;
 }
 [data-testid="stButtonGroup"] button[kind="segmented_controlActive"] p,
 [data-testid="stButtonGroup"] button[aria-pressed="true"] p{
-  color:#111217!important;
-  font-weight:900!important;
+  color:#14161e!important;font-weight:900!important;
 }
 
 .st-key-body{padding:1.15rem 1.6rem 2.2rem;max-width:1660px;margin:0 auto}
 
-/* 霧面碳黑卡片系統（1px 細邊線、克制無光暈） */
+/* ── 深色看盤卡（K線圖、籌碼、策略儀表板、練習場） ── */
 .st-key-chart_card,.st-key-chart_card_s,.st-key-chart_card_fx{
-  background:#0f1014;
-  border:1px solid var(--border);
-  border-radius:16px;padding:1rem 1.25rem .85rem;
-  box-shadow:0 10px 28px rgba(0,0,0,.38);
+  background:var(--dark-card);
+  border:1px solid rgba(216,171,67,.28);
+  border-radius:18px;padding:1rem 1.3rem .9rem;color:#f3f4f6;
+  box-shadow:0 12px 30px rgba(28,24,44,.16);
 }
-.st-key-flow_card,.st-key-fx_flow_card,.st-key-ir_card,.st-key-us_mkt_card,.st-key-strat_card,.st-key-trade_card,.st-key-vote_card,.st-key-tantan_card{
-  background:var(--surface);
-  border:1px solid var(--border);
-  border-radius:16px;padding:1.2rem 1.5rem;color:var(--text);
-  box-shadow:0 10px 28px rgba(0,0,0,.34);
+.st-key-flow_card,.st-key-fx_flow_card,.st-key-strat_card{
+  background:var(--dark-card);
+  border:1px solid rgba(216,171,67,.25);
+  border-radius:18px;padding:1.2rem 1.5rem;color:#f3f4f6;
+  box-shadow:0 12px 30px rgba(28,24,44,.15);
 }
-.st-key-vote_card{padding:.6rem .75rem;background:#0c0d12}
-.st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe,.st-key-flow_card iframe,.st-key-fx_flow_card iframe,.st-key-vote_card iframe{
-  border-radius:10px;display:block;width:100%!important;
+.st-key-vote_card{
+  background:#161923;border:1px solid rgba(216,171,67,.28);
+  border-radius:18px;padding:.65rem .8rem;color:#f3f4f6;
+  box-shadow:0 12px 30px rgba(28,24,44,.18);
 }
 
-/* 標題與即時行情摘要列 */
+/* ── 暖白高舒適閱讀卡（探探、法說會、模擬交易表、美股快照） ── */
+.st-key-ir_card,.st-key-us_mkt_card,.st-key-trade_card,.st-key-tantan_card{
+  background:var(--light-card);
+  border:1px solid rgba(216,171,67,.35);
+  border-radius:18px;padding:1.25rem 1.55rem;color:var(--ink);
+  box-shadow:0 10px 28px rgba(34,28,54,.09);
+}
+
+.st-key-chart_card iframe,.st-key-chart_card_s iframe,.st-key-chart_card_fx iframe,.st-key-flow_card iframe,.st-key-fx_flow_card iframe,.st-key-vote_card iframe{
+  border-radius:11px;display:block;width:100%!important;
+}
+
+/* 深色卡標題與即時行情摘要列 */
 .ttl-block{display:flex;flex-direction:column;gap:4px}
 .ttl{color:#ffffff;font-size:1.22rem;font-weight:900;letter-spacing:.02em;line-height:1.3;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ttl span.sym{
-  color:var(--muted);font-size:.86rem;font-weight:700;
-  font-family:"JetBrains Mono",monospace;
+  color:#a8b2c3;font-size:.86rem;font-weight:700;font-family:"JetBrains Mono",monospace;
 }
 .quote-strip{
   display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-top:2px;
@@ -816,310 +877,325 @@ html,body,[data-testid="stAppViewContainer"]{
 }
 .quote-main{font-size:1.58rem;font-weight:900;color:#ffffff;letter-spacing:-.01em}
 .quote-chg{font-size:1.02rem;font-weight:800}
-.quote-meta{font-size:.88rem;color:var(--muted);font-weight:600}
-.quote-meta b{color:var(--sub);font-weight:700}
+.quote-meta{font-size:.88rem;color:#9ca3af;font-weight:600}
+.quote-meta b{color:#e5e7eb;font-weight:700}
 
+/* 標題：依深淺卡片自動適配顏色 */
 .fl-h{color:#ffffff;font-size:1.24rem;font-weight:900;margin-bottom:.55rem;letter-spacing:.02em;line-height:1.4}
-.fl-h small{color:var(--muted)!important;font-weight:500;margin-left:.65rem;font-size:.9rem}
+.fl-h small{color:#a8b2c3!important;font-weight:500;margin-left:.65rem;font-size:.9rem}
+.st-key-ir_card .fl-h,.st-key-us_mkt_card .fl-h,.st-key-trade_card .fl-h,.st-key-tantan_card .fl-h{
+  color:#181b24!important;
+}
+.st-key-ir_card .fl-h small,.st-key-us_mkt_card .fl-h small,.st-key-trade_card .fl-h small,.st-key-tantan_card .fl-h small{
+  color:#6b7280!important;
+}
 
-/* 策略頁：一體化 KPI 橫列與狀態條 */
+/* 策略頁：炭黑高對比 KPI 橫列與狀態條 */
 .kpi-strip-5{
   display:grid;grid-template-columns:repeat(5,1fr);
-  background:#0f1015;border:1px solid var(--border);border-radius:12px;overflow:hidden;
+  background:#262b38;border:1px solid rgba(255,255,255,.12);border-radius:12px;overflow:hidden;
   margin:.65rem 0 .75rem;
 }
 .kpi-strip-3{
   display:grid;grid-template-columns:repeat(3,1fr);
-  background:#0f1015;border:1px solid var(--border);border-radius:12px;overflow:hidden;
+  background:#262b38;border:1px solid rgba(255,255,255,.12);border-radius:12px;overflow:hidden;
   margin-top:.65rem;
 }
 @media(max-width:980px){.kpi-strip-5{grid-template-columns:repeat(2,1fr)}.kpi-strip-3{grid-template-columns:1fr}}
-.kpi-cell{
-  padding:14px 16px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:4px;
-}
+.kpi-cell{padding:14px 16px;border-right:1px solid rgba(255,255,255,.1);display:flex;flex-direction:column;gap:4px}
 .kpi-cell:last-child{border-right:none}
-.kpi-cell-lbl{font-size:.84rem;color:var(--muted);font-weight:700}
+.kpi-cell-lbl{font-size:.84rem;color:#aeb7c7;font-weight:700}
 .kpi-cell-val{
   font-size:1.38rem;font-weight:900;color:#ffffff;line-height:1.2;
   font-family:"JetBrains Mono","Plus Jakarta Sans",sans-serif;font-variant-numeric:tabular-nums;
 }
-.kpi-cell-sub{font-size:.86rem;font-weight:700;color:var(--sub);font-variant-numeric:tabular-nums}
-.kpi-pill{
-  display:inline-flex;align-items:center;padding:2px 9px;border-radius:6px;font-size:.86rem;font-weight:800;width:fit-content;
-}
-.kpi-pill.long{background:rgba(224,184,92,.14);color:var(--gold-bright);border:1px solid var(--gold-border)}
-.kpi-pill.short{background:rgba(56,189,248,.14);color:#7dd3fc;border:1px solid rgba(56,189,248,.38)}
-.kpi-pill.flat{background:rgba(255,255,255,.06);color:#cbd5e1;border:1px solid var(--border-strong)}
+.kpi-cell-sub{font-size:.86rem;font-weight:700;color:#d1d5db;font-variant-numeric:tabular-nums}
+.kpi-pill{display:inline-flex;align-items:center;padding:2px 9px;border-radius:6px;font-size:.86rem;font-weight:800;width:fit-content}
+.kpi-pill.long{background:rgba(242,203,104,.18);color:var(--gold-bright);border:1px solid var(--gold-border)}
+.kpi-pill.short{background:rgba(56,189,248,.18);color:#7dd3fc;border:1px solid rgba(56,189,248,.45)}
+.kpi-pill.flat{background:rgba(255,255,255,.1);color:#e5e7eb;border:1px solid rgba(255,255,255,.2)}
 
 .strat-banner{
-  background:rgba(224,184,92,.08);border:1px solid var(--gold-border);border-left:4px solid var(--gold);
-  border-radius:10px;padding:11px 16px;color:#f3e8c8;font-size:1rem;font-weight:800;line-height:1.5;
+  background:rgba(242,203,104,.12);border:1px solid var(--gold-border);border-left:4px solid var(--gold-bright);
+  border-radius:10px;padding:11px 16px;color:#fef3c7;font-size:1rem;font-weight:800;line-height:1.5;
 }
 .strat-banner b{color:var(--gold-bright)}
 
-/* 策略頁：極簡細線交易紀錄表 */
-.qt-tbl-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:#0e0f14}
+/* 策略頁：亮白清爽交易紀錄表 */
+.qt-tbl-wrap{overflow-x:auto;border:1px solid var(--light-border);border-radius:12px;background:#ffffff}
 .qt-tbl{width:100%;border-collapse:collapse;font-size:.94rem;font-variant-numeric:tabular-nums}
 .qt-tbl th{
-  background:#15171e;color:var(--muted);font-weight:700;font-size:.84rem;
-  padding:10px 14px;text-align:right;border-bottom:1px solid var(--border);white-space:nowrap;
+  background:#f4f1ea;color:#4b5563;font-weight:800;font-size:.84rem;
+  padding:11px 14px;text-align:right;border-bottom:1px solid #e5e0d5;white-space:nowrap;
 }
 .qt-tbl th.l,.qt-tbl td.l{text-align:left}
 .qt-tbl th.c,.qt-tbl td.c{text-align:center}
 .qt-tbl td{
-  padding:10px 14px;text-align:right;border-bottom:1px solid rgba(255,255,255,.05);
-  color:#e5e7eb;font-family:"JetBrains Mono","Noto Sans TC",sans-serif;white-space:nowrap;
+  padding:10px 14px;text-align:right;border-bottom:1px solid #f0eee9;
+  color:#1f2937;font-family:"JetBrains Mono","Noto Sans TC",sans-serif;white-space:nowrap;font-weight:600;
 }
 .qt-tbl tr:last-child td{border-bottom:none}
-.qt-tbl tbody tr:hover{background:rgba(255,255,255,.03)}
-.dir-tag{display:inline-block;padding:2px 8px;border-radius:5px;font-size:.8rem;font-weight:800}
-.dir-tag.l{background:rgba(239,68,84,.16);color:#ff7b86;border:1px solid rgba(239,68,84,.35)}
-.dir-tag.s{background:rgba(34,197,94,.16);color:#6ee7a1;border:1px solid rgba(34,197,94,.35)}
+.qt-tbl tbody tr:hover{background:#faf8f2}
+.dir-tag{display:inline-block;padding:2px 9px;border-radius:6px;font-size:.8rem;font-weight:800}
+.dir-tag.l{background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5}
+.dir-tag.s{background:#dcfce7;color:#15803d;border:1px solid #86efac}
 
-/* 表單標籤與輸入框：霧面碳黑高對比 */
-.st-key-vote_card [data-testid=stWidgetLabel],
-.st-key-vote_card [data-testid=stWidgetLabel] p,
-.st-key-vote_card label p,
-.st-key-strat_card [data-testid=stWidgetLabel],
-.st-key-strat_card [data-testid=stWidgetLabel] p,
-.st-key-strat_card label p,
-.st-key-ir_card [data-testid=stWidgetLabel] p,
-.st-key-ir_card label p,
-.st-key-tantan_card [data-testid=stWidgetLabel] p,
-.st-key-tantan_card label p{
+/* ── 深色卡表單元件（策略、練習） ── */
+.st-key-vote_card [data-testid=stWidgetLabel] p,.st-key-vote_card label p,
+.st-key-strat_card [data-testid=stWidgetLabel] p,.st-key-strat_card label p{
   color:var(--gold-bright)!important;font-size:.92rem!important;font-weight:700!important;opacity:1!important;
 }
-
-.st-key-vote_card [data-baseweb=input],
-.st-key-vote_card [data-baseweb=base-input],
-.st-key-strat_card [data-baseweb=input],
-.st-key-strat_card [data-baseweb=base-input],
-.st-key-vote_card [data-testid=stNumberInputContainer],
-.st-key-strat_card [data-testid=stNumberInputContainer]{
-  background-color:#171920!important;border:1px solid var(--border-strong)!important;border-radius:9px!important;
+.st-key-vote_card [data-baseweb=input],.st-key-vote_card [data-baseweb=base-input],
+.st-key-strat_card [data-baseweb=input],.st-key-strat_card [data-baseweb=base-input],
+.st-key-vote_card [data-testid=stNumberInputContainer],.st-key-strat_card [data-testid=stNumberInputContainer]{
+  background-color:#282d3b!important;border:1px solid rgba(255,255,255,.18)!important;border-radius:9px!important;
 }
-.st-key-vote_card [data-testid="stSelectbox"] [data-baseweb="select"],
-.st-key-strat_card [data-testid="stSelectbox"] [data-baseweb="select"],
-.st-key-ir_card [data-testid="stSelectbox"] [data-baseweb="select"],
-.st-key-tantan_card [data-testid="stSelectbox"] [data-baseweb="select"],
-.st-key-vote_card [data-baseweb="select"] > div,
-.st-key-strat_card [data-baseweb="select"] > div,
-.st-key-ir_card [data-baseweb="select"] > div,
-.st-key-tantan_card [data-baseweb="select"] > div{
-  background-color:#171920!important;border:1px solid var(--border-strong)!important;border-radius:9px!important;color:#ffffff!important;
+.st-key-vote_card [data-baseweb="select"] > div,.st-key-strat_card [data-baseweb="select"] > div{
+  background-color:#282d3b!important;border:1px solid rgba(255,255,255,.18)!important;border-radius:9px!important;color:#ffffff!important;
 }
 .st-key-vote_card [data-baseweb="select"] span,.st-key-vote_card [data-baseweb="select"] div,
-.st-key-strat_card [data-baseweb="select"] span,.st-key-strat_card [data-baseweb="select"] div,
-.st-key-ir_card [data-baseweb="select"] span,.st-key-ir_card [data-baseweb="select"] div,
-.st-key-tantan_card [data-baseweb="select"] span,.st-key-tantan_card [data-baseweb="select"] div{
+.st-key-strat_card [data-baseweb="select"] span,.st-key-strat_card [data-baseweb="select"] div{
   color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;font-weight:700!important;
 }
-.st-key-vote_card [data-baseweb="select"] svg,
-.st-key-strat_card [data-baseweb="select"] svg,
-.st-key-ir_card [data-baseweb="select"] svg,
-.st-key-tantan_card [data-baseweb="select"] svg{fill:var(--gold)!important}
-div[data-baseweb="popover"] ul[role="listbox"]{background-color:#15171e!important;border:1px solid var(--border-strong)!important;border-radius:10px!important}
-div[data-baseweb="popover"] li[role="option"]{background-color:#15171e!important;color:#f3f4f6!important;font-weight:600!important}
-div[data-baseweb="popover"] li[role="option"]:hover,
-div[data-baseweb="popover"] li[role="option"][aria-selected="true"]{background-color:#232632!important;color:var(--gold-bright)!important}
 .st-key-vote_card input,.st-key-strat_card input{
   background-color:transparent!important;color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;
-  caret-color:var(--gold)!important;font-weight:700!important;font-size:.98rem!important;opacity:1!important;
+  caret-color:var(--gold-bright)!important;font-weight:700!important;font-size:.98rem!important;
 }
-.st-key-vote_card button[data-testid=stNumberInputStepUp],
-.st-key-vote_card button[data-testid=stNumberInputStepDown],
-.st-key-strat_card button[data-testid=stNumberInputStepUp],
-.st-key-strat_card button[data-testid=stNumberInputStepDown]{
-  background-color:#20232d!important;color:#ffffff!important;border-color:var(--border-strong)!important;
+.st-key-vote_card [data-testid=stExpander],.st-key-strat_card [data-testid=stExpander]{
+  background:#262b38!important;border:1px solid rgba(255,255,255,.13)!important;border-radius:12px!important;
 }
-.st-key-vote_card button[data-testid=stNumberInputStepUp] svg,
-.st-key-vote_card button[data-testid=stNumberInputStepDown] svg,
-.st-key-strat_card button[data-testid=stNumberInputStepUp] svg,
-.st-key-strat_card button[data-testid=stNumberInputStepDown] svg{fill:#ffffff!important}
+.st-key-vote_card [data-testid=stExpander] summary p,.st-key-strat_card [data-testid=stExpander] summary p{
+  color:#ffffff!important;font-size:1rem!important;font-weight:700!important;
+}
+.st-key-vote_card [data-testid=stExpander] summary svg,.st-key-strat_card [data-testid=stExpander] summary svg{
+  fill:var(--gold-bright)!important;color:var(--gold-bright)!important;
+}
+.st-key-strat_card [data-testid="stAlert"],.st-key-chart_card [data-testid="stAlert"],
+.st-key-chart_card_s [data-testid="stAlert"],.st-key-chart_card_fx [data-testid="stAlert"]{
+  background:#262b38!important;border:1px solid rgba(255,255,255,.15)!important;border-left:4px solid var(--gold-bright)!important;color:#f3f4f6!important;
+}
+.st-key-strat_card [data-testid="stAlert"] p,.st-key-chart_card [data-testid="stAlert"] p{color:#f3f4f6!important}
 
-/* Expander 霧面細邊線 */
-.st-key-vote_card [data-testid=stExpander],
-.st-key-strat_card [data-testid=stExpander],
+/* ── 亮色卡表單元件（法說會、探探） ── */
+.st-key-ir_card [data-testid=stWidgetLabel] p,.st-key-ir_card label p,
+.st-key-tantan_card [data-testid=stWidgetLabel] p,.st-key-tantan_card label p{
+  color:#374151!important;font-size:.92rem!important;font-weight:700!important;
+}
+.st-key-ir_card [data-baseweb="select"] > div,.st-key-tantan_card [data-baseweb="select"] > div{
+  background-color:#ffffff!important;border:1px solid #d1d5db!important;border-radius:9px!important;color:#111827!important;
+}
+.st-key-ir_card [data-baseweb="select"] span,.st-key-ir_card [data-baseweb="select"] div,
+.st-key-tantan_card [data-baseweb="select"] span,.st-key-tantan_card [data-baseweb="select"] div{
+  color:#111827!important;-webkit-text-fill-color:#111827!important;font-weight:700!important;
+}
 .st-key-tantan_card [data-testid=stExpander]{
-  background:#15171e!important;border:1px solid var(--border)!important;border-radius:12px!important;margin-bottom:8px!important;
+  background:#ffffff!important;border:1px solid #e4e1d8!important;border-radius:13px!important;margin-bottom:9px!important;
+  box-shadow:0 2px 8px rgba(0,0,0,.04);
 }
-.st-key-vote_card [data-testid=stExpander]:hover,
-.st-key-strat_card [data-testid=stExpander]:hover,
-.st-key-tantan_card [data-testid=stExpander]:hover{border-color:var(--gold-border)!important}
-.st-key-vote_card [data-testid=stExpander] summary p,
-.st-key-strat_card [data-testid=stExpander] summary p,
+.st-key-tantan_card [data-testid=stExpander]:hover{border-color:var(--gold)!important}
 .st-key-tantan_card [data-testid=stExpander] summary p{
-  color:#f3f4f6!important;font-size:1.02rem!important;font-weight:700!important;
+  color:#181b24!important;font-size:1.02rem!important;font-weight:800!important;
 }
-.st-key-vote_card [data-testid=stExpander] summary svg,
-.st-key-strat_card [data-testid=stExpander] summary svg,
-.st-key-tantan_card [data-testid=stExpander] summary svg{fill:var(--gold)!important;color:var(--gold)!important}
-
-.st-key-vote_card [data-testid=stCaptionContainer] p,
-.st-key-strat_card [data-testid=stCaptionContainer] p,
-.st-key-ir_card [data-testid=stCaptionContainer] p,
-.st-key-tantan_card [data-testid=stCaptionContainer] p{color:#9ca3af!important;font-size:.92rem!important;font-weight:500!important}
-
-[data-testid="stAlert"]{
-  background:#15171f!important;border:1px solid var(--border-strong)!important;
-  border-left:4px solid var(--gold)!important;border-radius:11px!important;color:#f3f4f6!important;
+.st-key-tantan_card [data-testid=stExpander] summary svg{fill:var(--gold-deep)!important;color:var(--gold-deep)!important}
+.st-key-tantan_card [data-testid=stCaptionContainer] p,.st-key-ir_card [data-testid=stCaptionContainer] p{
+  color:#6b7280!important;font-size:.9rem!important;font-weight:500!important;
 }
-[data-testid="stAlert"] p,[data-testid="stAlert"] li{color:#f3f4f6!important;font-size:1rem!important;font-weight:600!important;line-height:1.65!important}
-
-/* KPI 指標卡（後台管理用） */
-div[data-testid=stMetric]{
-  background:#161820;border:1px solid var(--border);border-radius:12px;padding:.72rem .95rem;
+.st-key-tantan_card [data-testid="stAlert"],.st-key-ir_card [data-testid="stAlert"]{
+  background:#faf7ee!important;border:1px solid rgba(216,171,67,.45)!important;
+  border-left:4px solid var(--gold)!important;border-radius:11px!important;color:#1f2937!important;
 }
-div[data-testid=stMetric] label p{color:var(--muted)!important;font-weight:700!important;font-size:.86rem!important}
-div[data-testid=stMetricValue]{
-  color:#ffffff!important;font-weight:800!important;
+.st-key-tantan_card [data-testid="stAlert"] p,.st-key-tantan_card [data-testid="stAlert"] li,
+.st-key-ir_card [data-testid="stAlert"] p{
+  color:#1f2937!important;font-size:.98rem!important;font-weight:600!important;line-height:1.6!important;
+}
+
+/* 探探後台 KPI 指標卡（明亮高質感） */
+.st-key-tantan_card div[data-testid=stMetric]{
+  background:#f7f5ef;border:1px solid #e7e2d5;border-radius:12px;padding:.75rem 1rem;
+}
+.st-key-tantan_card div[data-testid=stMetric] label p{color:#6b7280!important;font-weight:700!important;font-size:.86rem!important}
+.st-key-tantan_card div[data-testid=stMetricValue]{
+  color:#181b24!important;font-weight:900!important;
   font-family:"JetBrains Mono","Plus Jakarta Sans",sans-serif!important;font-variant-numeric:tabular-nums!important;
 }
 
-/* 美股四大指數與台積電 ADR 快照字卡 */
-.snap-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:4px}
+/* 美股四大指數與台積電 ADR 快照字卡（亮白清新風格） */
+.snap-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:6px}
 @media(max-width:960px){.snap-grid{grid-template-columns:repeat(2,1fr)}}
 .snap-card{
-  background:#161820;border:1px solid var(--border);border-radius:12px;padding:14px 16px;
-  display:flex;flex-direction:column;gap:5px;transition:border-color .15s ease,background .15s ease;
+  background:#f7f5f0;border:1px solid #e6e2d6;border-radius:13px;padding:14px 16px;
+  display:flex;flex-direction:column;gap:5px;transition:border-color .15s ease,transform .15s ease,background .15s ease;
 }
-.snap-card:hover{border-color:var(--gold-border);background:#1a1c26}
-.snap-lbl{color:var(--sub);font-weight:700;font-size:.92rem}
+.snap-card:hover{border-color:var(--gold);background:#ffffff;transform:translateY(-1px)}
+.snap-lbl{color:#4b5563;font-weight:800;font-size:.92rem}
 .snap-val{
-  color:#ffffff;font-weight:900;font-size:1.68rem;line-height:1.18;
+  color:#141720;font-weight:900;font-size:1.66rem;line-height:1.18;
   font-family:"JetBrains Mono","Plus Jakarta Sans",sans-serif;font-variant-numeric:tabular-nums;
 }
 .snap-chg{font-weight:800;font-size:.94rem;font-family:"JetBrains Mono",sans-serif;font-variant-numeric:tabular-nums}
 
-/* 法說會列表（緊湊機構資訊列） */
-.ir-scroll{max-height:440px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;background:#0f1015}
+/* 法說會列表（暖白易讀資訊列） */
+.ir-scroll{max-height:440px;overflow-y:auto;border:1px solid #e6e2d8;border-radius:12px;background:#ffffff}
 .news-row{
-  display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.055);
+  display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid #f1efe9;
   transition:background .14s ease;flex-wrap:wrap;
 }
 .news-row:last-child{border-bottom:none}
-.news-row:hover{background:rgba(255,255,255,.035)}
-.news-row a{color:#f3f4f6;font-weight:700;font-size:1.02rem;line-height:1.45;text-decoration:none;flex:1;min-width:240px}
-.news-row a:hover{color:var(--gold-bright);text-decoration:underline}
-.news-time{color:var(--muted);font-size:.86rem;font-family:"JetBrains Mono",monospace;white-space:nowrap}
+.news-row:hover{background:#fbf8ef}
+.news-row a{color:#181b24;font-weight:700;font-size:1.02rem;line-height:1.45;text-decoration:none;flex:1;min-width:240px}
+.news-row a:hover{color:#9a6f10;text-decoration:underline}
+.news-time{color:#6b7280;font-size:.86rem;font-family:"JetBrains Mono",monospace;white-space:nowrap}
 
-.badge{background:rgba(224,184,92,.12);color:var(--gold-bright);padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid var(--gold-border);white-space:nowrap}
-.badge-hot{background:rgba(239,68,84,.14);color:#ff808b;padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid rgba(239,68,84,.4);white-space:nowrap}
-.badge-ir{background:rgba(56,189,248,.12);color:#7dd3fc;padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid rgba(56,189,248,.35);white-space:nowrap}
-.badge-muted{background:rgba(255,255,255,.06);color:#cbd5e1;padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid var(--border);white-space:nowrap}
+.badge{background:#fef3c7;color:#92400e;padding:2px 9px;border-radius:6px;font-weight:800;font-size:.82rem;border:1px solid #f5d061;white-space:nowrap}
+.badge-hot{background:#fee2e2;color:#b91c1c;padding:2px 9px;border-radius:6px;font-weight:800;font-size:.82rem;border:1px solid #fca5a5;white-space:nowrap}
+.badge-ir{background:#e0f2fe;color:#0369a1;padding:2px 9px;border-radius:6px;font-weight:800;font-size:.82rem;border:1px solid #7dd3fc;white-space:nowrap}
+.badge-muted{background:#f3f4f6;color:#374151;padding:2px 9px;border-radius:6px;font-weight:700;font-size:.82rem;border:1px solid #d1d5db;white-space:nowrap}
+/* 深色影片卡內專用高對比徽章 */
+.tt-card .badge{background:rgba(242,203,104,.18);color:#f2cb68;border-color:rgba(242,203,104,.45)}
+.tt-card .badge-hot{background:rgba(239,68,84,.2);color:#ff8a95;border-color:rgba(239,68,84,.5)}
+.tt-card .badge-ir{background:rgba(56,189,248,.18);color:#7dd3fc;border-color:rgba(56,189,248,.45)}
+.tt-card .badge-muted{background:rgba(255,255,255,.1);color:#e5e7eb;border-color:rgba(255,255,255,.18)}
 
-/* 探探專屬：霧面雙欄研究報告排版（大字體、高可讀性） */
+/* ── 探探：左暗（炭黑金影片卡）× 右亮（暖白舒適大字體研究報告） ── */
 .tt-card{
-  background:#15171e;border:1px solid var(--border);border-radius:16px;overflow:hidden;
+  background:#1f232e;border:1px solid rgba(216,171,67,.35);border-radius:16px;overflow:hidden;
+  box-shadow:0 8px 24px rgba(24,27,36,.14);color:#f3f4f6;
 }
-.tt-thumb-wrap{position:relative;width:100%;aspect-ratio:16/9;background:#000;overflow:hidden}
+.tt-thumb-wrap{position:relative;width:100%;aspect-ratio:16/9;background:#11131a;overflow:hidden}
 .tt-thumb-wrap img{width:100%;height:100%;object-fit:cover;display:block}
 .tt-dur{
   position:absolute;right:12px;bottom:10px;
-  background:rgba(9,10,14,.92);color:#ffffff;padding:3px 10px;border-radius:6px;
+  background:rgba(15,17,24,.9);color:#ffffff;padding:3px 10px;border-radius:6px;
   font-weight:800;font-size:.9rem;font-family:"JetBrains Mono",monospace;
-  border:1px solid rgba(255,255,255,.2);
+  border:1px solid rgba(255,255,255,.22);
 }
 .tt-card-body{padding:16px 18px}
-.tt-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:.88rem;color:var(--muted);margin-bottom:10px}
-.tt-title{font-size:1.34rem;font-weight:900;color:#ffffff;line-height:1.45;margin:4px 0 12px}
+.tt-meta{display:flex;gap:7px;flex-wrap:wrap;align-items:center;font-size:.86rem;color:#aeb7c7;margin-bottom:10px}
+.tt-title{font-size:1.3rem;font-weight:900;color:#ffffff;line-height:1.45;margin:4px 0 12px}
 .tt-ch-hdr{font-size:.84rem;color:var(--gold-bright);font-weight:800;letter-spacing:.04em;margin-bottom:6px}
 .tt-preview{
-  background:#0e0f14;border:1px solid var(--border);border-radius:11px;
-  padding:12px 14px;font-size:.98rem;line-height:1.75;color:#d1d5db;
-  white-space:pre-line;max-height:230px;overflow-y:auto;
+  background:#2a2f3e;border:1px solid rgba(255,255,255,.12);border-radius:11px;
+  padding:12px 14px;font-size:.96rem;line-height:1.72;color:#eef1f6;
+  white-space:pre-line;max-height:220px;overflow-y:auto;
 }
 
-/* 右欄：Gemini AI 深度研究報告面板（大字體、清爽呼吸感） */
+/* 右欄：暖白大字體 Gemini AI 深度研究報告（長時間閱讀最舒服） */
 .tt-report-wrap{
-  background:#15171e;border:1px solid var(--border);border-radius:16px;padding:20px 24px;
+  background:#ffffff;border:1px solid #e4dfd3;border-radius:16px;padding:20px 24px;
+  box-shadow:0 4px 16px rgba(28,24,44,.05);color:#1a1d26;
 }
 .tt-report-hdr{
   display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;
-  padding-bottom:14px;margin-bottom:16px;border-bottom:1px solid var(--border);
+  padding-bottom:14px;margin-bottom:16px;border-bottom:1px solid #ece8de;
 }
-.tt-report-title{font-size:1.28rem;font-weight:900;color:#ffffff;letter-spacing:.02em}
+.tt-report-title{font-size:1.26rem;font-weight:900;color:#141720;letter-spacing:.02em}
 .tt-stance-pill{
-  background:rgba(224,184,92,.12);border:1px solid var(--gold-border);color:var(--gold-bright);
-  padding:5px 13px;border-radius:8px;font-size:.96rem;font-weight:800;
+  background:#fef8e7;border:1px solid #e6c66b;color:#8a5d07;
+  padding:5px 13px;border-radius:8px;font-size:.95rem;font-weight:800;
 }
 .tt-one-liner{
-  background:rgba(224,184,92,.09);border:1px solid var(--gold-border);border-left:5px solid var(--gold);
+  background:#fdf8ea;border:1px solid #ebd184;border-left:5px solid #d4a02c;
   border-radius:12px;padding:16px 20px;margin-bottom:18px;
 }
-.tt-one-liner-lbl{
-  font-size:.86rem;font-weight:800;color:var(--gold-bright);letter-spacing:.05em;margin-bottom:6px;
-}
-.tt-one-liner-txt{
-  font-size:1.34rem;font-weight:900;color:#ffffff;line-height:1.65;
-}
+.tt-one-liner-lbl{font-size:.86rem;font-weight:900;color:#9a6f10;letter-spacing:.05em;margin-bottom:6px}
+.tt-one-liner-txt{font-size:1.3rem;font-weight:900;color:#141720;line-height:1.65}
 .tt-sub-h{
-  font-size:1.12rem;font-weight:900;color:#e5e7eb;margin:18px 0 10px;letter-spacing:.02em;
+  font-size:1.12rem;font-weight:900;color:#1f2937;margin:18px 0 10px;letter-spacing:.02em;
   display:flex;align-items:center;gap:8px;
 }
 .tt-arg-list{display:flex;flex-direction:column;gap:10px}
 .tt-arg-item{
-  background:#101117;border:1px solid var(--border);border-radius:12px;
-  padding:14px 18px;font-size:1.2rem;line-height:1.9;color:#f3f4f6;
+  background:#f8f8fb;border:1px solid #e5e7ef;border-radius:12px;
+  padding:14px 18px;font-size:1.15rem;line-height:1.88;color:#1a1d26;font-weight:500;
 }
 .tt-arg-num{
-  display:inline-block;color:var(--gold-bright);font-weight:900;font-size:1.05rem;
+  display:inline-block;color:#8a5d07;font-weight:900;font-size:1rem;
   font-family:"JetBrains Mono",monospace;margin-right:10px;
-  background:rgba(224,184,92,.14);border:1px solid var(--gold-border);
-  padding:1px 8px;border-radius:6px;vertical-align:baseline;
+  background:#fef3c7;border:1px solid #f0cf72;padding:1px 8px;border-radius:6px;
 }
 .tt-data-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 @media(max-width:780px){.tt-data-grid{grid-template-columns:1fr}}
 .tt-data-chip{
-  background:#101117;border:1px solid var(--border);border-radius:10px;
-  padding:11px 15px;font-size:1.1rem;line-height:1.65;color:#e5e7eb;font-weight:600;
+  background:#f6f7fb;border:1px solid #e2e6ef;border-radius:10px;
+  padding:11px 15px;font-size:1.06rem;line-height:1.62;color:#1f2937;font-weight:700;
 }
 .tt-detail-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 @media(max-width:1180px){.tt-detail-grid{grid-template-columns:1fr}}
 .tt-detail-card{
-  background:#101117;border:1px solid var(--border);border-radius:12px;
-  padding:15px 17px;font-size:1.14rem;line-height:1.85;color:#f3f4f6;
+  background:#fafaf8;border:1px solid #e6e4dc;border-radius:12px;
+  padding:15px 17px;font-size:1.08rem;line-height:1.82;color:#1f2937;
 }
-.tt-detail-card.c-gold{border-top:2px solid var(--gold)}
-.tt-detail-card.c-blue{border-top:2px solid var(--cyan)}
-.tt-detail-card.c-red{border-top:2px solid var(--up)}
-.tt-detail-lbl{display:block;font-size:1.06rem;font-weight:900;margin-bottom:8px}
+.tt-detail-card.c-gold{border-top:3px solid #d4a02c}
+.tt-detail-card.c-blue{border-top:3px solid #0284c7}
+.tt-detail-card.c-red{border-top:3px solid #dc2626}
+.tt-detail-lbl{display:block;font-size:1.04rem;font-weight:900;margin-bottom:8px}
 .tt-check-item{
-  background:#101117;border:1px solid var(--border);border-left:3px solid var(--dn);
+  background:#f4fbf7;border:1px solid #cdebd9;border-left:4px solid #16a34a;
   border-radius:10px;padding:11px 15px;margin-bottom:8px;
-  font-size:1.14rem;line-height:1.78;color:#e5e7eb;font-weight:600;
+  font-size:1.08rem;line-height:1.75;color:#143322;font-weight:600;
 }
 .tt-check-item:last-child{margin-bottom:0}
 
-/* 探探專屬按鈕（克制霧面風格） */
+/* 背景解析即時通知列 */
+.tt-bg-bar{
+  background:#f0fdf4;border:1px solid #86efac;border-left:5px solid #16a34a;
+  border-radius:12px;padding:10px 16px;margin-bottom:10px;color:#14532d;font-weight:700;font-size:.98rem;
+}
+.tt-bg-bar.running{
+  background:#fefce8;border-color:#fde047;border-left-color:#ca8a04;color:#713f12;
+}
+.tt-bg-bar.err{
+  background:#fef2f2;border-color:#fca5a5;border-left-color:#dc2626;color:#7f1d1d;
+}
+.tt-sync-pill{
+  display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
+  font-size:.82rem;font-weight:700;background:#f3f4f6;color:#4b5563;border:1px solid #e5e7eb;
+}
+.tt-sync-pill.busy{background:#fef3c7;color:#92400e;border-color:#f5d061}
+.tt-sync-pill.ok{background:#ecfdf5;color:#065f46;border-color:#a7f3d0}
+
+/* 探探專屬按鈕（亮白卡片上的炭黑×香檳金按鈕系統） */
 .st-key-tantan_card [data-testid="stButton"] button,.st-key-tantan_card [data-testid="stLinkButton"] a{
-  background:#1b1d26!important;color:#e5e7eb!important;border:1px solid var(--border-strong)!important;
-  border-radius:10px!important;font-weight:700!important;font-size:.96rem!important;
-  padding:.52rem .9rem!important;transition:all .15s ease!important;
+  background:#ffffff!important;color:#1f2937!important;border:1px solid #d5d8e2!important;
+  border-radius:10px!important;font-weight:800!important;font-size:.95rem!important;
+  padding:.52rem .9rem!important;transition:all .14s ease!important;
 }
-.st-key-tantan_card [data-testid="stButton"] button p,.st-key-tantan_card [data-testid="stLinkButton"] a p{color:#e5e7eb!important;font-weight:700!important}
+.st-key-tantan_card [data-testid="stButton"] button p,.st-key-tantan_card [data-testid="stLinkButton"] a p{
+  color:#1f2937!important;font-weight:800!important;
+}
 .st-key-tantan_card [data-testid="stButton"] button:hover,.st-key-tantan_card [data-testid="stLinkButton"] a:hover{
-  background:#232632!important;border-color:var(--gold-border)!important;color:var(--gold-bright)!important;
+  background:#faf6ea!important;border-color:var(--gold)!important;color:#8a5d07!important;
 }
-.st-key-tantan_card [data-testid="stButton"] button:hover p,.st-key-tantan_card [data-testid="stLinkButton"] a:hover p{color:var(--gold-bright)!important}
+.st-key-tantan_card [data-testid="stButton"] button:hover p,.st-key-tantan_card [data-testid="stLinkButton"] a:hover p{
+  color:#8a5d07!important;
+}
 
 .st-key-tantan_card .st-key-tt_btn_pass button{
-  background:#171920!important;color:#cbd5e1!important;border:1px solid var(--border-strong)!important;border-radius:10px!important;font-weight:700!important;
+  background:#ffffff!important;color:#4b5563!important;border:1px solid #d1d5db!important;
 }
-.st-key-tantan_card .st-key-tt_btn_pass button:hover{border-color:rgba(239,68,84,.55)!important;color:#ff808b!important}
-.st-key-tantan_card .st-key-tt_btn_pass button:hover p{color:#ff808b!important}
+.st-key-tantan_card .st-key-tt_btn_pass button:hover{
+  background:#fef2f2!important;border-color:#ef4444!important;color:#b91c1c!important;
+}
+.st-key-tantan_card .st-key-tt_btn_pass button:hover p{color:#b91c1c!important}
 
 .st-key-tantan_card .st-key-tt_btn_fav button{
-  background:rgba(224,184,92,.14)!important;color:var(--gold-bright)!important;border:1px solid var(--gold-border)!important;border-radius:10px!important;font-weight:800!important;
+  background:#fef7e0!important;color:#8a5d07!important;border:1.5px solid #e0b85c!important;
 }
-.st-key-tantan_card .st-key-tt_btn_fav button p{color:var(--gold-bright)!important}
-.st-key-tantan_card .st-key-tt_btn_fav button:hover{background:rgba(224,184,92,.24)!important}
+.st-key-tantan_card .st-key-tt_btn_fav button p{color:#8a5d07!important}
+.st-key-tantan_card .st-key-tt_btn_fav button:hover{background:#fdeeb8!important}
 
-.st-key-tantan_card .st-key-tt_btn_next button{
-  background:var(--gold)!important;color:#111217!important;border:1px solid var(--gold)!important;border-radius:10px!important;font-weight:900!important;
+.st-key-tantan_card .st-key-tt_btn_next button,
+.st-key-tantan_card [class*="st-key-bg_go_"] button{
+  background:#1f232e!important;color:#f2cb68!important;border:1.5px solid #d8ab43!important;
 }
-.st-key-tantan_card .st-key-tt_btn_next button p,.st-key-tantan_card .st-key-tt_btn_next button:hover p{color:#111217!important;font-weight:900!important}
-.st-key-tantan_card .st-key-tt_btn_next button:hover{filter:brightness(1.06)!important}
+.st-key-tantan_card .st-key-tt_btn_next button p,.st-key-tantan_card .st-key-tt_btn_next button:hover p,
+.st-key-tantan_card [class*="st-key-bg_go_"] button p,.st-key-tantan_card [class*="st-key-bg_go_"] button:hover p{
+  color:#f2cb68!important;font-weight:900!important;
+}
+.st-key-tantan_card .st-key-tt_btn_next button:hover,
+.st-key-tantan_card [class*="st-key-bg_go_"] button:hover{
+  background:#2a3040!important;
+}
 </style>""", unsafe_allow_html=True)
 
 # ───────────────────────── 基礎資料與交易日曆模組 ─────────────────────────
@@ -3611,7 +3687,7 @@ def fx_page():
             )
         st.markdown(f'<div class="snap-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
 
-# ───────────────────────── 頁面四：探探（GitHub `data` 分支雲端同步與全網頁管理） ─────────────────────────
+# ───────────────────────── 頁面四：探探（獨立 favorites 雲端表 ＋ 零等待背景解析與即時通知） ─────────────────────────
 GH_DATA_BRANCH = "data"
 GH_DB_PATH = "tantan_db.json"
 
@@ -3632,15 +3708,33 @@ def _gh_cfg():
     return token, repo
 
 
+@st.cache_resource
+def _get_bg_manager():
+    """跨互動背景工作管理中心：
+    - ai_exec: 最多 3 條執行緒並行呼叫 Gemini 深度解析（不卡畫面，滑片零等待）
+    - gh_exec: 單一序列化執行緒寫入 GitHub data 分支（保證連滑不撞 409 SHA 衝突）
+    """
+    return {
+        "lock": threading.Lock(),
+        "ai_exec": ThreadPoolExecutor(max_workers=3, thread_name_prefix="gemini_ai"),
+        "gh_exec": ThreadPoolExecutor(max_workers=1, thread_name_prefix="gh_sync"),
+        "ai_jobs": {},        # video_id -> dict
+        "gh_pending": 0,
+        "gh_last_err": "",
+        "gh_last_ok_at": "",
+    }
+
+
 def _gh_fetch_db_with_err(token: str, repo: str):
     url = f"https://api.github.com/repos/{repo}/contents/{GH_DB_PATH}"
     hdrs = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
+        "Cache-Control": "no-cache",
     }
     try:
-        r = requests.get(url, headers=hdrs, params={"ref": GH_DATA_BRANCH}, timeout=12)
+        r = requests.get(url, headers=hdrs, params={"ref": GH_DATA_BRANCH, "_t": int(time.time())}, timeout=12)
         if r.status_code != 200:
             try:
                 api_msg = r.json().get("message", "")
@@ -3654,7 +3748,13 @@ def _gh_fetch_db_with_err(token: str, repo: str):
                 return None, None, f"HTTP 404（{api_msg}）：在 `{repo}` 找不到 `{GH_DATA_BRANCH}` 分支或 `{GH_DB_PATH}`。請確認已建立 `.github/workflows/yt_auto.yml` 並至 GitHub Actions 手動執行一次排程。"
             return None, None, f"HTTP {r.status_code}：{api_msg or 'GitHub API 回傳異常'}"
         payload = r.json()
-        raw = base64.b64decode(payload["content"]).decode("utf-8")
+        b64_content = payload.get("content", "")
+        if not b64_content and payload.get("sha"):
+            rb = requests.get(f"https://api.github.com/repos/{repo}/git/blobs/{payload['sha']}", headers=hdrs, timeout=15)
+            if rb.status_code != 200:
+                return None, None, f"讀取大檔案 Blob 失敗（HTTP {rb.status_code}）"
+            b64_content = rb.json().get("content", "")
+        raw = base64.b64decode(b64_content).decode("utf-8")
         return json.loads(raw), payload["sha"], ""
     except Exception as e:
         return None, None, f"連線異常：{e}"
@@ -3665,39 +3765,108 @@ def _gh_fetch_db(token: str, repo: str):
     return db, sha
 
 
-def _gh_mutate_db(mutator_fn, commit_msg: str) -> bool:
-    token, repo = _gh_cfg()
-    if not token:
-        return False
+def _gh_mutate_db_raw(token: str, repo: str, mutator_fn, commit_msg: str) -> tuple[bool, str, str]:
+    """執行緒安全版 GitHub 寫入（完全不碰 st.session_state / st.secrets，可供背景執行緒呼叫）。"""
+    if not token or not repo:
+        return False, "Streamlit Secrets 未設定 GITHUB_TOKEN，無法同步到雲端。", ""
     url = f"https://api.github.com/repos/{repo}/contents/{GH_DB_PATH}"
     hdrs = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
+        "Cache-Control": "no-cache",
     }
-    for _ in range(3):
-        db, sha = _gh_fetch_db(token, repo)
+    last_err = "未知錯誤"
+    for attempt in range(5):
+        db, sha, fetch_err = _gh_fetch_db_with_err(token, repo)
         if db is None:
-            return False
+            return False, f"讀取雲端資料庫失敗：{fetch_err}", ""
+        db.setdefault("favorites", [])
         mutator_fn(db)
-        db["updated_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
+        now_tw_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
+        db["updated_at"] = now_tw_str
         encoded = base64.b64encode(json.dumps(db, ensure_ascii=False, indent=2).encode("utf-8")).decode("ascii")
         try:
             resp = requests.put(
                 url,
                 headers=hdrs,
                 json={"message": commit_msg, "content": encoded, "branch": GH_DATA_BRANCH, "sha": sha},
-                timeout=15,
+                timeout=18,
             )
             if resp.status_code in (200, 201):
-                return True
+                return True, "", now_tw_str
+            try:
+                api_msg = resp.json().get("message", "")
+            except Exception:
+                api_msg = resp.text[:160]
             if resp.status_code in (409, 422):
-                time.sleep(0.8)
+                last_err = f"HTTP {resp.status_code} 併發寫入衝突（{api_msg}）"
+                time.sleep(0.55 * (attempt + 1))
                 continue
-        except Exception:
+            if resp.status_code == 401:
+                last_err = f"HTTP 401（{api_msg}）：GITHUB_TOKEN 無效或已過期，請更新 Streamlit Secrets。"
+                break
+            if resp.status_code == 403:
+                last_err = f"HTTP 403（{api_msg}）：GITHUB_TOKEN 缺少寫入權限！請對 `{repo}` 開啟 Contents: Read and write（或勾選 repo）並更新 Secrets。"
+                break
+            if resp.status_code == 404:
+                last_err = f"HTTP 404（{api_msg}）：找不到 `{repo}` 的 `{GH_DATA_BRANCH}` 分支或寫入權限受限。"
+                break
+            last_err = f"HTTP {resp.status_code}：{api_msg or 'GitHub 寫入失敗'}"
             break
-        break
-    return False
+        except Exception as e:
+            last_err = f"網路連線異常：{e}"
+            time.sleep(0.5)
+    return False, last_err, ""
+
+
+def _gh_mutate_db_with_err(mutator_fn, commit_msg: str) -> tuple[bool, str]:
+    token, repo = _gh_cfg()
+    ok, err, ts_str = _gh_mutate_db_raw(token, repo, mutator_fn, commit_msg)
+    mgr = _get_bg_manager()
+    with mgr["lock"]:
+        if ok:
+            mgr["gh_last_err"] = ""
+            mgr["gh_last_ok_at"] = ts_str
+        else:
+            mgr["gh_last_err"] = err
+    if ok:
+        st.session_state["tt_updated_at"] = ts_str
+        st.session_state["tt_last_sync_ts"] = time.time()
+    return ok, err
+
+
+def _gh_mutate_db(mutator_fn, commit_msg: str) -> bool:
+    ok, _ = _gh_mutate_db_with_err(mutator_fn, commit_msg)
+    return ok
+
+
+def _enqueue_gh_mutate(mutator_fn, commit_msg: str, token: str = None, repo: str = None):
+    """零等待背景序列化寫入：立刻返回讓畫面秒切換，寫入失敗會透過 mgr['gh_last_err'] 立即回報。"""
+    if token is None or repo is None:
+        token, repo = _gh_cfg()
+    mgr = _get_bg_manager()
+    if not token or not repo:
+        with mgr["lock"]:
+            mgr["gh_last_err"] = "Streamlit Secrets 未設定 GITHUB_TOKEN，無法同步到雲端。"
+        return
+    with mgr["lock"]:
+        mgr["gh_pending"] += 1
+
+    def _job():
+        try:
+            ok, err, ts_str = _gh_mutate_db_raw(token, repo, mutator_fn, commit_msg)
+            with mgr["lock"]:
+                if ok:
+                    mgr["gh_last_err"] = ""
+                    mgr["gh_last_ok_at"] = ts_str
+                else:
+                    mgr["gh_last_err"] = err
+        finally:
+            with mgr["lock"]:
+                mgr["gh_pending"] = max(0, mgr["gh_pending"] - 1)
+
+    mgr["gh_exec"].submit(_job)
 
 
 def _esc(val) -> str:
@@ -4029,12 +4198,12 @@ def _render_copy_prompt_button(v: dict, label: str = "📋 複製提示詞"):
 html,body{{margin:0;padding:0;background:transparent;font-family:"Plus Jakarta Sans","Noto Sans TC",-apple-system,"Microsoft JhengHei",sans-serif;overflow:hidden}}
 button{{
   width:100%;height:42px;box-sizing:border-box;cursor:pointer;
-  background:#1b1d26;color:#f0cf7d;border:1px solid rgba(224,184,92,.42);
+  background:#fef8e7;color:#8a5d07;border:1.5px solid #e0b85c;
   border-radius:10px;font-weight:800;font-size:.94rem;font-family:inherit;
-  display:flex;align-items:center;justify-content:center;gap:6px;transition:all .15s ease;
+  display:flex;align-items:center;justify-content:center;gap:6px;transition:all .14s ease;
 }}
-button:hover{{background:#242733;border-color:#e0b85c;color:#fff}}
-button.copied{{background:rgba(34,197,94,.16);border-color:#22c55e;color:#86efac}}
+button:hover{{background:#fdeeb8;border-color:#c8962e;color:#5c3d00}}
+button.copied{{background:#dcfce7;border-color:#16a34a;color:#14532d}}
 </style></head><body>
 <button id="b" onclick="doCopy()">{btn_label}</button>
 <script>
@@ -4059,8 +4228,8 @@ def _render_long_video_copy_bar(v: dict):
         '<div class="tt-report-wrap">'
         '<div class="tt-report-hdr"><div class="tt-report-title">🎙️ 長影片（&gt;60 分鐘）提示詞模式</div>'
         '<span class="tt-stance-pill">超過 1 小時不自動背景濃縮</span></div>'
-        '<div style="color:#cbd5e1;font-size:1.08rem;line-height:1.75">'
-        '此影片超過 60 分鐘，已略過背景自動解析。請直接點擊下方的 <b>「📋 複製提示詞」</b> 按鈕取得專屬拆解提示詞，再自行貼到 Gemini 或 NotebookLM 使用。'
+        '<div style="color:#374151;font-size:1.06rem;line-height:1.78">'
+        '此影片超過 60 分鐘，已略過背景自動解析。請直接點擊下方或左側的 <b>「📋 複製提示詞」</b> 按鈕取得完整量化研究提示詞，貼到 Gemini 或 NotebookLM 即可。'
         '</div></div>',
         unsafe_allow_html=True,
     )
@@ -4068,7 +4237,79 @@ def _render_long_video_copy_bar(v: dict):
     _render_copy_prompt_button(v, label="📋 複製長影片解析提示詞")
 
 
-def _sync_swipe_to_db(pool: str, video_id: str, new_status: str, summary_status: str = None, saved_fav: bool = None, src_keyword: str = "", channel_id: str = "", channel_name: str = ""):
+def _make_fav_record(v: dict, pool: str) -> dict:
+    """建立要獨立寫進 tantan_db.json['favorites'] 的完整收藏快照（就像 blacklist 一樣獨立保存）。"""
+    rec = {
+        "video_id": v.get("video_id", ""),
+        "channel_id": v.get("channel_id", ""),
+        "channel": v.get("channel", ""),
+        "category": v.get("category", ""),
+        "source_tag": v.get("source_tag", ""),
+        "source_keyword": v.get("source_keyword", ""),
+        "title": v.get("title", ""),
+        "url": v.get("url", ""),
+        "thumbnail": v.get("thumbnail", ""),
+        "duration_sec": int(v.get("duration_sec") or 0),
+        "duration_str": v.get("duration_str", ""),
+        "published_tw": v.get("published_tw", ""),
+        "published_ts": int(v.get("published_ts") or 0),
+        "has_chapters": bool(v.get("has_chapters")),
+        "preview_text": v.get("preview_text", ""),
+        "summary_status": v.get("summary_status", "pending"),
+        "ai_analysis": v.get("ai_analysis"),
+        "_pool": pool,
+        "saved_at": datetime.now(TZ).strftime("%Y-%m-%d %H:%M"),
+    }
+    if rec["summary_status"] in ("none", "", None):
+        rec["summary_status"] = "too_long" if rec["duration_sec"] > 3600 else "pending"
+    return rec
+
+
+def _extract_favorites_from_db(db: dict) -> list:
+    """從獨立 `favorites` 表讀取收藏，並自動相容舊版 `saved_fav`/`bookmarked` 紀錄（依 video_id 去重）。"""
+    by_vid = {}
+    for f in db.get("favorites", []):
+        vid = f.get("video_id")
+        if vid:
+            item = dict(f)
+            item.setdefault("_pool", "tracked")
+            by_vid[vid] = item
+    # 向下相容舊版標記，並同步補入最新的 ai_analysis
+    for pool_name, key in (("tracked", "tracked_feed"), ("discovery", "discovery_feed")):
+        for v in db.get(key, []):
+            vid = v.get("video_id")
+            if not vid:
+                continue
+            if vid in by_vid:
+                if v.get("summary_status") == "ready" and v.get("ai_analysis") and not by_vid[vid].get("ai_analysis"):
+                    by_vid[vid]["summary_status"] = "ready"
+                    by_vid[vid]["ai_analysis"] = v.get("ai_analysis")
+            else:
+                is_legacy_fav = (pool_name == "tracked" and bool(v.get("saved_fav"))) or (
+                    pool_name == "discovery" and v.get("status") == "bookmarked"
+                )
+                if is_legacy_fav:
+                    rec = _make_fav_record(v, pool_name)
+                    rec["saved_at"] = v.get("swiped_at") or v.get("published_tw", "")
+                    by_vid[vid] = rec
+    favs = list(by_vid.values())
+    favs.sort(key=lambda x: (str(x.get("saved_at") or ""), int(x.get("published_ts") or 0)), reverse=True)
+    return favs
+
+
+def _sync_swipe_bg(
+    pool: str,
+    video_id: str,
+    new_status: str,
+    summary_status: str = None,
+    saved_fav: bool = None,
+    fav_record: dict = None,
+    remove_fav: bool = False,
+    src_keyword: str = "",
+    channel_id: str = "",
+    channel_name: str = "",
+):
+    """零等待背景同步滑動與獨立 favorites 表到 GitHub `data` 分支。"""
     now_str = "" if new_status == "unread" else datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
 
     def _mutate(db: dict):
@@ -4082,6 +4323,16 @@ def _sync_swipe_to_db(pool: str, video_id: str, new_status: str, summary_status:
                 if saved_fav is not None:
                     v["saved_fav"] = saved_fav
                 break
+
+        favs = db.setdefault("favorites", [])
+        if fav_record is not None:
+            hit_f = next((x for x in favs if x.get("video_id") == video_id), None)
+            if hit_f:
+                hit_f.update(fav_record)
+            else:
+                favs.insert(0, fav_record)
+        elif remove_fav:
+            db["favorites"] = [x for x in favs if x.get("video_id") != video_id]
 
         if pool == "discovery":
             if src_keyword and new_status in ("bookmarked", "passed"):
@@ -4108,7 +4359,7 @@ def _sync_swipe_to_db(pool: str, video_id: str, new_status: str, summary_status:
                         "pass_count": 1, "is_blocked": False, "updated_at": now_str,
                     })
 
-    _gh_mutate_db(_mutate, f"Swipe {pool}:{video_id} -> {new_status}")
+    _enqueue_gh_mutate(_mutate, f"Sync {pool}:{video_id} -> {new_status}")
 
 
 def _save_keywords_to_db(df_edited: pd.DataFrame) -> bool:
@@ -4173,14 +4424,12 @@ def _set_channel_block_in_db(channel_id: str, channel_name: str, is_blocked: boo
     return ok
 
 
-def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
+def _run_gemini_analysis_raw(v: dict, api_key: str, primary_model: str) -> tuple[dict | None, str]:
+    """純 Python 背景執行用 Gemini 解析函式（不碰 st.*）。"""
     if _genai is None or _genai_types is None:
-        st.error("尚未安裝 `google-genai` 套件，請先在 `requirements.txt` 加上 `google-genai` 後重新部署。")
-        return None
-    api_key = _get_secret("GEMINI_API_KEY", "")
+        return None, "尚未安裝 `google-genai` 套件，請先在 `requirements.txt` 加上 `google-genai` 後重新部署。"
     if not api_key:
-        st.error("請先在 Streamlit Secrets 設定 `GEMINI_API_KEY`。")
-        return None
+        return None, "請先在 Streamlit Secrets 設定 `GEMINI_API_KEY`。"
     client = _genai.Client(api_key=api_key)
     prompt = f"""請以「資深台股、美股與總經實戰量化交易員」的視角，對這部 YouTube 影片《{v['title']}》做**深度研究報告等級**的完整解析。
 參考大綱／章節：{v.get('preview_text', '')[:1500]}
@@ -4218,14 +4467,13 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
     "本週／盤中可直接追蹤驗證的觀察項目 3"
   ]
 }}"""
-    primary_model = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
     model_candidates = [primary_model]
     for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
         if m_cand not in model_candidates:
             model_candidates.append(m_cand)
 
     resp = None
-    last_err = None
+    last_err = ""
     for m_name in model_candidates:
         try:
             resp = client.models.generate_content(
@@ -4240,63 +4488,257 @@ def _analyze_now_in_app(v: dict, pool: str) -> dict | None:
             )
             break
         except Exception as e_try:
-            last_err = e_try
-            if "404" in str(e_try) or "NOT_FOUND" in str(e_try):
+            last_err = str(e_try)
+            if "404" in last_err or "NOT_FOUND" in last_err:
                 continue
-            st.error(f"即時解析失敗：{e_try}")
-            return None
+            return None, last_err
 
     if resp is None:
-        st.error(f"即時解析失敗：{last_err}")
-        return None
+        return None, last_err or "Gemini 無回應"
 
     try:
         raw = re.sub(r"^```json\s*|\s*```$", "", (resp.text or "").strip(), flags=re.S).strip()
         parsed = json.loads(raw)
-
-        def _mutate(db: dict):
-            key = "tracked_feed" if pool == "tracked" else "discovery_feed"
-            for item in db.get(key, []):
-                if item.get("video_id") == v["video_id"]:
-                    item["summary_status"] = "ready"
-                    item["ai_analysis"] = parsed
-                    break
-
-        _gh_mutate_db(_mutate, f"Instant deep AI summary {v['video_id']}")
-        return parsed
+        return parsed, ""
     except Exception as e:
-        st.error(f"即時解析失敗：{e}")
-        return None
+        return None, f"回傳 JSON 解析失敗：{e}"
 
 
-def _render_analysis_blocks(v: dict, pool: str, key_suffix: str):
+def _start_bg_analysis(v: dict, pool: str) -> bool:
+    """非阻塞啟動背景 Gemini 深度解析，立即返回讓使用者繼續滑下一支影片！"""
+    vid = v.get("video_id", "")
+    if not vid:
+        return False
+    api_key = _get_secret("GEMINI_API_KEY", "")
+    primary_model = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    gh_token, gh_repo = _gh_cfg()
+    mgr = _get_bg_manager()
+    v_copy = dict(v)
+
+    with mgr["lock"]:
+        cur = mgr["ai_jobs"].get(vid)
+        if cur and cur.get("status") == "running":
+            return True
+        mgr["ai_jobs"][vid] = {
+            "status": "running",
+            "video": v_copy,
+            "pool": pool,
+            "result": None,
+            "error": "",
+            "started_at": time.time(),
+            "finished_at": 0.0,
+            "notified": False,
+            "dismissed": False,
+        }
+
+    def _worker():
+        parsed, err = _run_gemini_analysis_raw(v_copy, api_key, primary_model)
+        with mgr["lock"]:
+            job = mgr["ai_jobs"].get(vid)
+            if job:
+                if parsed:
+                    v_done = dict(v_copy)
+                    v_done["summary_status"] = "ready"
+                    v_done["ai_analysis"] = parsed
+                    job["status"] = "done"
+                    job["video"] = v_done
+                    job["result"] = parsed
+                    job["error"] = ""
+                else:
+                    job["status"] = "error"
+                    job["error"] = err or "解析失敗"
+                job["finished_at"] = time.time()
+                job["notified"] = False
+                job["dismissed"] = False
+
+        if parsed and gh_token and gh_repo:
+            def _mutate(db: dict):
+                for fk in ("tracked_feed", "discovery_feed", "favorites"):
+                    for item in db.get(fk, []):
+                        if item.get("video_id") == vid:
+                            item["summary_status"] = "ready"
+                            item["ai_analysis"] = parsed
+            _enqueue_gh_mutate(_mutate, f"BG AI summary {vid}", token=gh_token, repo=gh_repo)
+
+    mgr["ai_exec"].submit(_worker)
+    return True
+
+
+def _apply_completed_bg_jobs_to_session():
+    """將背景已完成的 AI 摘要即時同步進目前頁面的 session_state。"""
+    mgr = _get_bg_manager()
+    with mgr["lock"]:
+        done_map = {
+            vid: j["result"]
+            for vid, j in mgr["ai_jobs"].items()
+            if j.get("status") == "done" and j.get("result")
+        }
+    if not done_map:
+        return
+    for key in ("tt_tracked", "tt_discovery", "tt_favorites"):
+        for item in st.session_state.get(key, []):
+            vid = item.get("video_id")
+            if vid in done_map:
+                item["summary_status"] = "ready"
+                item["ai_analysis"] = done_map[vid]
+
+
+def _render_bg_status_bar_body():
+    """呈現背景解析進度、完成通知（可直接一鍵打開報告或直接收藏）以及雲端同步錯誤。"""
+    _apply_completed_bg_jobs_to_session()
+    mgr = _get_bg_manager()
+    with mgr["lock"]:
+        running = [dict(j, video_id=vid) for vid, j in mgr["ai_jobs"].items() if j.get("status") == "running"]
+        done_list = [dict(j, video_id=vid) for vid, j in mgr["ai_jobs"].items() if j.get("status") == "done" and not j.get("dismissed")]
+        err_list = [dict(j, video_id=vid) for vid, j in mgr["ai_jobs"].items() if j.get("status") == "error" and not j.get("dismissed")]
+        gh_err = mgr.get("gh_last_err", "")
+        gh_pending = int(mgr.get("gh_pending") or 0)
+        newly_done = [vid for vid, j in mgr["ai_jobs"].items() if j.get("status") == "done" and not j.get("notified")]
+        for vid in newly_done:
+            mgr["ai_jobs"][vid]["notified"] = True
+
+    for vid in newly_done:
+        j = next((x for x in done_list if x["video_id"] == vid), None)
+        if j:
+            st.toast(f"✅ 解析完成：{j['video'].get('channel', '')}｜{j['video'].get('title', '')[:26]}…")
+
+    if gh_err:
+        st.markdown(
+            f'<div class="tt-bg-bar err">⚠️ <b>雲端同步寫入失敗（其他裝置將看不到最新收藏）：</b>{_esc(gh_err)}</div>',
+            unsafe_allow_html=True,
+        )
+
+    if running or gh_pending > 0:
+        chips = []
+        for r in running:
+            sec = int(time.time() - float(r.get("started_at") or time.time()))
+            chips.append(f"<b>{_esc(r['video'].get('channel', ''))}</b>《{_esc(r['video'].get('title', '')[:24])}…》({sec}s)")
+        sync_txt = f" ｜ ☁️ 背景同步 {gh_pending} 筆操作中…" if gh_pending > 0 else ""
+        if chips:
+            st.markdown(
+                f'<div class="tt-bg-bar running">⚡ <b>背景深度解析中（你可以繼續滑下一支，完成後立刻通知你）：</b>'
+                f'{" 、 ".join(chips)}{sync_txt}</div>',
+                unsafe_allow_html=True,
+            )
+
+    for j in sorted(done_list, key=lambda x: x.get("finished_at", 0), reverse=True):
+        vid = j["video_id"]
+        v_done = j["video"]
+        c_msg, c_view, c_fav, c_cls = st.columns([4.8, 1.5, 1.3, 0.7], vertical_alignment="center")
+        c_msg.markdown(
+            f'<div class="tt-bg-bar" style="margin:0">✅ <b>摘要已完成！</b>'
+            f'【{_esc(v_done.get("channel", ""))}】{_esc(v_done.get("title", ""))}</div>',
+            unsafe_allow_html=True,
+        )
+        if c_view.button("📖 立刻查看報告", key=f"bg_view_{vid}", use_container_width=True):
+            st.session_state["tt_view_job_vid"] = vid
+            st.rerun()
+        if c_fav.button("⭐ 直接收藏", key=f"bg_fav_{vid}", use_container_width=True):
+            fav_rec = _make_fav_record(v_done, j.get("pool", "tracked"))
+            fav_list_ss = st.session_state.setdefault("tt_favorites", [])
+            if not any(x.get("video_id") == vid for x in fav_list_ss):
+                fav_list_ss.insert(0, fav_rec)
+            _sync_swipe_bg(
+                j.get("pool", "tracked"),
+                vid,
+                "liked" if j.get("pool") == "tracked" else "bookmarked",
+                summary_status="ready",
+                saved_fav=True if j.get("pool") == "tracked" else None,
+                fav_record=fav_rec,
+            )
+            with mgr["lock"]:
+                if vid in mgr["ai_jobs"]:
+                    mgr["ai_jobs"][vid]["dismissed"] = True
+            st.toast("⭐ 已同步存入跨裝置收藏夾！")
+            st.rerun()
+        if c_cls.button("✕", key=f"bg_dim_{vid}", use_container_width=True):
+            with mgr["lock"]:
+                if vid in mgr["ai_jobs"]:
+                    mgr["ai_jobs"][vid]["dismissed"] = True
+            st.rerun()
+
+    for j in err_list:
+        vid = j["video_id"]
+        e_l, e_r = st.columns([6.5, 1], vertical_alignment="center")
+        e_l.markdown(
+            f'<div class="tt-bg-bar err" style="margin:0">❌ <b>解析失敗</b>【{_esc(j["video"].get("channel", ""))}】：{_esc(j.get("error", ""))}</div>',
+            unsafe_allow_html=True,
+        )
+        if e_r.button("✕ 關閉", key=f"bg_err_dim_{vid}", use_container_width=True):
+            with mgr["lock"]:
+                if vid in mgr["ai_jobs"]:
+                    mgr["ai_jobs"][vid]["dismissed"] = True
+            st.rerun()
+
+
+@st.fragment(run_every=3)
+def _bg_status_bar_polling():
+    """有背景任務運行時，每 3 秒獨立刷新通知列，完全不打斷主畫面滑片或看片。"""
+    _render_bg_status_bar_body()
+
+
+def _render_analysis_blocks(v: dict, pool: str, key_suffix: str, allow_skip_next: bool = False):
     if v.get("summary_status") == "too_long":
         _render_long_video_copy_bar(v)
         return
 
+    _apply_completed_bg_jobs_to_session()
+    vid = v.get("video_id", "")
+    mgr = _get_bg_manager()
+    with mgr["lock"]:
+        job = mgr["ai_jobs"].get(vid)
+        is_running = bool(job and job.get("status") == "running")
+        elapsed_s = int(time.time() - float(job.get("started_at") or time.time())) if is_running else 0
+
     parsed = _parse_ai_obj(v)
 
     if not parsed:
-        st.markdown(
-            '<div class="tt-report-wrap">'
-            '<div class="tt-report-hdr"><div class="tt-report-title">✨ Gemini AI 深度研究報告</div>'
-            '<span class="badge-muted">⏳ 尚未濃縮</span></div>'
-            '<div style="color:#cbd5e1;font-size:1.08rem;line-height:1.75">'
-            '此影片尚未完成背景自動濃縮。你可以等待整點排程自動補齊，或點擊下方按鈕立刻呼叫 Gemini 產出大字體深度解析。'
-            '</div></div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
-        if st.button("⚡ 不等整點，立即深度解析", key=f"inst_{key_suffix}", use_container_width=True):
-            with st.spinner("正在呼叫 Gemini 產出深度研究報告級解析…"):
-                res = _analyze_now_in_app(v, pool)
-                if res:
-                    v["summary_status"], v["ai_analysis"] = "ready", res
-                    for item in st.session_state.get("tt_tracked" if pool == "tracked" else "tt_discovery", []):
-                        if item.get("video_id") == v["video_id"]:
-                            item["summary_status"], item["ai_analysis"] = "ready", res
-                            break
+        if is_running:
+            st.markdown(
+                f'<div class="tt-report-wrap">'
+                f'<div class="tt-report-hdr"><div class="tt-report-title">⚡ Gemini AI 正在背景深度解析中…</div>'
+                f'<span class="tt-stance-pill">⏳ 已執行 {elapsed_s} 秒</span></div>'
+                f'<div style="color:#374151;font-size:1.06rem;line-height:1.78">'
+                f'已交給背景執行緒處理！你<b>不需要停在這裡等</b>，直接點下方或左側的「下一張」繼續滑其他影片，摘要一完成上方立刻通知你回來看。'
+                f'</div></div>',
+                unsafe_allow_html=True,
+            )
+            if allow_skip_next:
+                st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
+                if st.button("⏭️ 不等了，立刻滑下一張 →", key=f"bg_go_skip_{key_suffix}", use_container_width=True):
+                    st.session_state.setdefault("tt_deferred_vids", set()).add(vid)
                     st.rerun(scope="fragment")
+        else:
+            st.markdown(
+                '<div class="tt-report-wrap">'
+                '<div class="tt-report-hdr"><div class="tt-report-title">✨ Gemini AI 深度研究報告</div>'
+                '<span class="badge-muted">⏳ 尚未濃縮</span></div>'
+                '<div style="color:#374151;font-size:1.06rem;line-height:1.78">'
+                '這部影片尚未生成站內報告。點擊下方按鈕即可<b>丟到背景解析並直接滑下一支</b>（完全零等待），完成後會立即通知你！'
+                '</div></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+            if allow_skip_next:
+                b_a, b_b = st.columns([1.45, 1])
+                if b_a.button("⚡ 背景解析並直接看下一張 →", key=f"bg_go_{key_suffix}", use_container_width=True):
+                    _start_bg_analysis(v, pool)
+                    st.session_state.setdefault("tt_deferred_vids", set()).add(vid)
+                    st.toast("⚡ 已丟背景解析！繼續看下一支，完成會通知你。")
+                    st.rerun()
+                if b_b.button("⏳ 留在這頁背景解析", key=f"bg_stay_{key_suffix}", use_container_width=True):
+                    _start_bg_analysis(v, pool)
+                    st.toast("⏳ 已開始背景解析，隨時可點下一張！")
+                    st.rerun()
+            else:
+                if st.button("⚡ 開始背景深度解析（不卡畫面）", key=f"bg_go_{key_suffix}", use_container_width=True):
+                    _start_bg_analysis(v, pool)
+                    st.toast("⚡ 已加入背景解析佇列，完成後上方會通知你！")
+                    st.rerun()
+
+        st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
+        with st.expander("▶ 頁內直接觀看原片", expanded=False):
+            st.video(v["url"])
         return
 
     stance = str(parsed.get("market_stance") or "").strip()
@@ -4328,9 +4770,9 @@ def _render_analysis_blocks(v: dict, pool: str, key_suffix: str):
         parts.append(
             '<div class="tt-sub-h">🎯 實戰交易延伸細節</div>'
             '<div class="tt-detail-grid">'
-            f'<div class="tt-detail-card c-gold"><span class="tt-detail-lbl" style="color:#f0cf7d">標的與產業鏈</span>{_esc(td.get("targets_and_sectors", "—"))}</div>'
-            f'<div class="tt-detail-card c-blue"><span class="tt-detail-lbl" style="color:#7dd3fc">交易策略與心法</span>{_esc(td.get("strategy_and_mindset", "—"))}</div>'
-            f'<div class="tt-detail-card c-red"><span class="tt-detail-lbl" style="color:#ff808b">風險與反面情境</span>{_esc(td.get("risks_and_counterpoints", "—"))}</div>'
+            f'<div class="tt-detail-card c-gold"><span class="tt-detail-lbl" style="color:#9a6f10">標的與產業鏈</span>{_esc(td.get("targets_and_sectors", "—"))}</div>'
+            f'<div class="tt-detail-card c-blue"><span class="tt-detail-lbl" style="color:#0369a1">交易策略與心法</span>{_esc(td.get("strategy_and_mindset", "—"))}</div>'
+            f'<div class="tt-detail-card c-red"><span class="tt-detail-lbl" style="color:#b91c1c">風險與反面情境</span>{_esc(td.get("risks_and_counterpoints", "—"))}</div>'
             '</div>'
         )
 
@@ -4345,17 +4787,13 @@ def _render_analysis_blocks(v: dict, pool: str, key_suffix: str):
 
     st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
     re_col1, re_col2 = st.columns([2.4, 4.6], vertical_alignment="center")
-    if re_col1.button("🔄 以新版深度模式重新解析", key=f"redeep_{key_suffix}", use_container_width=True):
-        with st.spinner("正在呼叫 Gemini 以新版研究報告模式重新深度解析…"):
-            res = _analyze_now_in_app(v, pool)
-            if res:
-                v["summary_status"], v["ai_analysis"] = "ready", res
-                for item in st.session_state.get("tt_tracked" if pool == "tracked" else "tt_discovery", []):
-                    if item.get("video_id") == v["video_id"]:
-                        item["summary_status"], item["ai_analysis"] = "ready", res
-                        break
-                st.rerun(scope="fragment")
-    re_col2.caption("若此片為舊版精簡摘要，可按左側按鈕立刻升級為含關鍵數據與追蹤清單的深度報告。")
+    if is_running:
+        re_col1.button(f"⏳ 背景重跑中 ({elapsed_s}s)…", key=f"redeep_dis_{key_suffix}", disabled=True, use_container_width=True)
+    elif re_col1.button("🔄 背景重新深度解析", key=f"redeep_{key_suffix}", use_container_width=True):
+        _start_bg_analysis(v, pool)
+        st.toast("🔄 已在背景重新解析，不需等待！")
+        st.rerun()
+    re_col2.caption("背景非阻塞重跑：點擊後可繼續瀏覽，更新完成後會自動通知。")
 
     with st.expander("▶ 頁內直接觀看原片", expanded=False):
         st.video(v["url"])
@@ -4363,6 +4801,7 @@ def _render_analysis_blocks(v: dict, pool: str, key_suffix: str):
 
 def _load_tantan_state(force_reload: bool = False):
     if not force_reload and "tt_tracked" in st.session_state:
+        _apply_completed_bg_jobs_to_session()
         return True
     token, repo = _gh_cfg()
     if not token:
@@ -4377,17 +4816,43 @@ def _load_tantan_state(force_reload: bool = False):
     di = sorted(db.get("discovery_feed", []), key=lambda x: int(x.get("published_ts") or 0), reverse=True)
     st.session_state["tt_tracked"] = tr
     st.session_state["tt_discovery"] = di
+    st.session_state["tt_favorites"] = _extract_favorites_from_db(db)
     st.session_state["tt_keywords"] = db.get("keywords", [])
     st.session_state["tt_blacklist"] = db.get("blacklist", [])
     st.session_state["tt_ir_count"] = len(db.get("ir_archive_30d", []))
     st.session_state["tt_updated_at"] = db.get("updated_at", "")
-    st.session_state.setdefault("tt_expanded_vid", None)
+    st.session_state["tt_last_sync_ts"] = time.time()
+    st.session_state.setdefault("tt_deferred_vids", set())
+    st.session_state.setdefault("tt_view_job_vid", None)
+    _apply_completed_bg_jobs_to_session()
     return True
+
+
+def _reload_favorites_fresh_from_cloud():
+    """查看收藏夾時直接從雲端獨立 `favorites` 表重新讀取，並與本機剛按的待同步收藏合併。"""
+    token, repo = _gh_cfg()
+    if not token or not repo:
+        return
+    # 若剛好有背景寫入正在路上，最多等 1.5 秒讓它先落盤，確保讀到最新一份
+    mgr = _get_bg_manager()
+    t0 = time.time()
+    while time.time() - t0 < 1.5:
+        with mgr["lock"]:
+            if mgr["gh_pending"] == 0:
+                break
+        time.sleep(0.15)
+    db, _ = _gh_fetch_db(token, repo)
+    if db:
+        st.session_state["tt_favorites"] = _extract_favorites_from_db(db)
+        st.session_state["tt_updated_at"] = db.get("updated_at", st.session_state.get("tt_updated_at", ""))
+        st.session_state["tt_last_sync_ts"] = time.time()
+        _apply_completed_bg_jobs_to_session()
 
 
 def _render_admin_tab(tr_all: list, di_all: list):
     kw_rows = st.session_state.get("tt_keywords", [])
     bl_rows = st.session_state.get("tt_blacklist", [])
+    fav_rows = st.session_state.get("tt_favorites", [])
 
     dyn_cnt = sum(1 for r in kw_rows if r.get("type") == "dynamic" and bool(r.get("active", True)))
     blk_rows = [r for r in bl_rows if bool(r.get("is_blocked"))]
@@ -4396,12 +4861,21 @@ def _render_admin_tab(tr_all: list, di_all: list):
     m = st.columns(5)
     m[0].metric("追蹤池總片數", f"{len(tr_all)} 部", f"待滑 {sum(1 for v in tr_all if v.get('status', 'unread') == 'unread')} 部", delta_color="off")
     m[1].metric("探索池總片數", f"{len(di_all)} 部", f"待滑 {sum(1 for v in di_all if v.get('status', 'unread') == 'unread')} 部", delta_color="off")
-    m[2].metric("活躍動態詞", f"{dyn_cnt} / 15", "5日EMA自動淘汰", delta_color="off")
+    m[2].metric("跨裝置收藏表", f"{len(fav_rows)} 部", "獨立存於 favorites", delta_color="off")
     m[3].metric("已封鎖頻道", f"{len(blk_rows)} 個", f"觀察中 {len(watch_rows)} 個", delta_color="off")
     upd_tail = st.session_state.get("tt_updated_at", "")[-8:] or "尚未同步"
-    m[4].metric("雲端法說存檔", f"{st.session_state.get('tt_ir_count', 0)} 則", f"更新於 {upd_tail}", delta_color="off")
+    m[4].metric("活躍動態詞", f"{dyn_cnt} / 15", f"更新於 {upd_tail}", delta_color="off")
 
     st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+    tc1, tc2 = st.columns([2.0, 5.0], vertical_alignment="center")
+    if tc1.button("🧪 測試跨裝置雲端寫入權限", key="tt_test_write_btn", use_container_width=True):
+        with st.spinner("正在測試寫入 GitHub data 分支…"):
+            ok_w, err_w = _gh_mutate_db_with_err(lambda _db: None, "Verify cross-device write permission")
+        if ok_w:
+            st.success("✅ 寫入測試通過！收藏表 (`favorites`) 與黑名單都會永久同步在 GitHub `data` 分支，換裝置直接讀取。")
+        else:
+            st.error(f"❌ 雲端寫入失敗：{err_w}")
+    tc2.caption("收藏已改為與黑名單相同的獨立 `favorites` 雲端資料表，點左側按鈕可驗證寫入權限。")
 
     with st.expander("🧠 5 日 EMA 關鍵字詞庫（直接在網頁增刪與調分）", expanded=True):
         st.caption("常駐詞 (`evergreen`) 永不淘汰；動態詞 (`dynamic`) 權重上限 20、跌破 1.2 自動淘汰。編輯後按下方「💾 儲存詞庫變更」。")
@@ -4499,8 +4973,86 @@ def _render_admin_tab(tr_all: list, di_all: list):
                         if item.get("video_id") == v["video_id"]:
                             item["status"], item["swiped_at"] = "unread", ""
                             break
-                    _sync_swipe_to_db(v["_pool"], v["video_id"], "unread")
+                    _sync_swipe_bg(v["_pool"], v["video_id"], "unread")
                     st.rerun(scope="fragment")
+
+
+def _render_focused_completed_report(vid: str):
+    """點擊「📖 立刻查看報告」時，在不遺失原快滑進度的情況下展開剛解析完成的報告。"""
+    mgr = _get_bg_manager()
+    with mgr["lock"]:
+        job = mgr["ai_jobs"].get(vid)
+    if not job or not job.get("video"):
+        st.session_state["tt_view_job_vid"] = None
+        return
+    v = dict(job["video"])
+    pool = job.get("pool", "tracked")
+
+    top1, top2 = st.columns([5.5, 1.5], vertical_alignment="center")
+    top1.markdown(
+        f"<div class='fl-h' style='margin:0'>📖 背景解析完成報告"
+        f"<small>{_esc(v.get('channel', ''))}｜{_esc(v.get('title', ''))}</small></div>",
+        unsafe_allow_html=True,
+    )
+    if top2.button("← 關閉並繼續快滑", key="tt_close_focus_btn", use_container_width=True):
+        st.session_state["tt_view_job_vid"] = None
+        st.rerun(scope="fragment")
+
+    st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
+    col_l, col_r = st.columns([3.6, 6.4], gap="large")
+    with col_l:
+        st.markdown(
+            f'<div class="tt-card">'
+            f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">{_esc(v.get("duration_str", ""))}</span></div>'
+            f'<div class="tt-card-body">'
+            f'<div class="tt-meta"><span class="badge-ir">⚡ 剛解析完成</span><span class="badge-muted">{_esc(v.get("channel", ""))}</span><span>{_esc(v.get("published_tw", ""))}</span></div>'
+            f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
+            f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
+            f'</div></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
+        fc1, fc2 = st.columns(2)
+        if fc1.button("⭐ 存入精華庫", key="tt_btn_fav", use_container_width=True):
+            fav_rec = _make_fav_record(v, pool)
+            fav_ss = st.session_state.setdefault("tt_favorites", [])
+            if not any(x.get("video_id") == vid for x in fav_ss):
+                fav_ss.insert(0, fav_rec)
+            for item in st.session_state.get("tt_tracked" if pool == "tracked" else "tt_discovery", []):
+                if item.get("video_id") == vid:
+                    item["status"] = "liked" if pool == "tracked" else "bookmarked"
+                    if pool == "tracked":
+                        item["saved_fav"] = True
+            _sync_swipe_bg(
+                pool, vid, "liked" if pool == "tracked" else "bookmarked",
+                summary_status="ready", saved_fav=True if pool == "tracked" else None, fav_record=fav_rec,
+            )
+            with mgr["lock"]:
+                if vid in mgr["ai_jobs"]:
+                    mgr["ai_jobs"][vid]["dismissed"] = True
+            st.session_state["tt_view_job_vid"] = None
+            st.toast("⭐ 已同步存入跨裝置精華庫！")
+            st.rerun(scope="fragment")
+        if fc2.button("✅ 看完了，關閉", key="tt_btn_next", use_container_width=True):
+            for item in st.session_state.get("tt_tracked" if pool == "tracked" else "tt_discovery", []):
+                if item.get("video_id") == vid and item.get("status") == "unread":
+                    item["status"] = "liked"
+            _sync_swipe_bg(pool, vid, "liked", saved_fav=False if pool == "tracked" else None)
+            with mgr["lock"]:
+                if vid in mgr["ai_jobs"]:
+                    mgr["ai_jobs"][vid]["dismissed"] = True
+            st.session_state["tt_view_job_vid"] = None
+            st.rerun(scope="fragment")
+
+        st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
+        u1, u2 = st.columns([1.35, 1])
+        with u1:
+            _render_copy_prompt_button(v, label="📋 複製提示詞")
+        with u2:
+            st.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
+
+    with col_r:
+        _render_analysis_blocks(v, pool, f"focus_{vid}", allow_skip_next=False)
 
 
 @st.fragment
@@ -4508,7 +5060,7 @@ def _tantan_fragment():
     if not _load_tantan_state(force_reload=False):
         top_l, top_r = st.columns([5.2, 1.3], vertical_alignment="center")
         top_l.markdown(
-            "<div class='fl-h'>財經探探<small>追蹤高手預先濃縮 ｜ 5 日活躍 EMA 防同溫層探索 ｜ 獨立提示詞複製</small></div>",
+            "<div class='fl-h'>財經探探<small>零等待背景解析 ｜ 獨立雲端收藏表 ｜ 獨立提示詞複製</small></div>",
             unsafe_allow_html=True,
         )
         if top_r.button("🔄 同步最新片單", key="tt_reload_btn_err", use_container_width=True):
@@ -4524,36 +5076,68 @@ def _tantan_fragment():
         )
         return
 
+    _apply_completed_bg_jobs_to_session()
     tr_all = st.session_state["tt_tracked"]
     di_all = st.session_state["tt_discovery"]
-    tr_queue = [v for v in tr_all if v.get("status", "unread") == "unread"]
-    di_queue = [v for v in di_all if v.get("status", "unread") == "unread"]
-    fav_list = (
-        [dict(v, _pool="discovery") for v in di_all if v.get("status") == "bookmarked"]
-        + [dict(v, _pool="tracked") for v in tr_all if bool(v.get("saved_fav"))]
-    )
-    fav_list.sort(key=lambda x: int(x.get("published_ts") or 0), reverse=True)
+    fav_list = st.session_state.get("tt_favorites", [])
+    deferred = st.session_state.setdefault("tt_deferred_vids", set())
 
-    # 頂部子列：標題 + 模式切換 + 同步按鈕（完全對齊設計圖）
+    # 追蹤快滑佇列：未讀且未暫放（若全部都暫放了，就自然回到暫放清單）
+    tr_unread_all = [v for v in tr_all if v.get("status", "unread") == "unread"]
+    tr_queue = [v for v in tr_unread_all if v.get("video_id") not in deferred] or tr_unread_all
+    di_unread_all = [v for v in di_all if v.get("status", "unread") == "unread"]
+    di_queue = [v for v in di_unread_all if v.get("video_id") not in deferred] or di_unread_all
+
+    # 頂部子列：標題 + 模式切換 + 同步按鈕
     h_l, h_m, h_r = st.columns([1.8, 5.2, 1.5], vertical_alignment="center")
     h_l.markdown("<div class='fl-h' style='margin:0'>財經探探</div>", unsafe_allow_html=True)
     with h_m:
         sub = pick(
             "探探模式",
             [
-                f"📌 追蹤快滑 ({len(tr_queue)})",
-                f"🧭 AI 探索 ({len(di_queue)})",
+                f"📌 追蹤快滑 ({len(tr_unread_all)})",
+                f"🧭 AI 探索 ({len(di_unread_all)})",
                 f"⭐ 收藏精選夾 ({len(fav_list)})",
                 "⚙️ 詞庫與黑名單",
             ],
             "tt_subtab",
         )
     if h_r.button("🔄 同步最新片單", key="tt_reload_btn", use_container_width=True):
+        st.session_state["tt_deferred_vids"] = set()
         _load_tantan_state(force_reload=True)
-        st.session_state["tt_expanded_vid"] = None
         st.rerun(scope="fragment")
 
-    st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
+    # 切進「⭐ 收藏精選夾」時，直接向雲端獨立 favorites 表重新讀取（換裝置保證一致）
+    prev_sub = st.session_state.get("tt_prev_sub", "")
+    if sub.startswith("⭐") and not prev_sub.startswith("⭐"):
+        st.session_state["tt_prev_sub"] = sub
+        _reload_favorites_fresh_from_cloud()
+        fav_list = st.session_state.get("tt_favorites", [])
+    else:
+        st.session_state["tt_prev_sub"] = sub
+
+    # 動態掛載背景解析通知列（有執行中任務時自動每 3 秒靜默刷新，零等待、完成即彈出！）
+    mgr = _get_bg_manager()
+    with mgr["lock"]:
+        has_active_bg = any(j.get("status") == "running" for j in mgr["ai_jobs"].values()) or mgr["gh_pending"] > 0
+        has_any_notice = (
+            has_active_bg
+            or any(j.get("status") in ("done", "error") and not j.get("dismissed") for j in mgr["ai_jobs"].values())
+            or bool(mgr.get("gh_last_err"))
+        )
+    if has_active_bg:
+        _bg_status_bar_polling()
+    elif has_any_notice:
+        _render_bg_status_bar_body()
+
+    # 若使用者剛點了「📖 立刻查看報告」，優先展開該部完成報告
+    focus_vid = st.session_state.get("tt_view_job_vid")
+    if focus_vid:
+        st.markdown("<div style='height:0.4rem'></div>", unsafe_allow_html=True)
+        _render_focused_completed_report(focus_vid)
+        return
+
+    st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
 
     if sub.startswith("📌"):
         if not tr_queue:
@@ -4569,14 +5153,14 @@ def _tantan_fragment():
         else:
             long_badge = "<span class='badge-muted'>⏳ 待補濃縮</span>"
 
-        # 設計圖左右雙欄：左欄 38% 影片卡片與操作鍵 ｜ 右欄 62% 大字體 Gemini 深度研究報告
+        # 左右雙欄：左欄 38% 炭黑金影片卡 ｜ 右欄 62% 暖白大字體 Gemini 深度研究報告
         col_left, col_right = st.columns([3.8, 6.2], gap="large")
         with col_left:
             st.markdown(
                 f'<div class="tt-card">'
                 f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">{_esc(v.get("duration_str", ""))}</span></div>'
                 f'<div class="tt-card-body">'
-                f'<div class="tt-meta"><span class="badge">{_esc(v.get("category", ""))}</span><span class="badge-muted">{_esc(v.get("channel", ""))}</span>{long_badge}<span>{_esc(v.get("published_tw", ""))}</span><span>剩餘 {len(tr_queue)} 張</span></div>'
+                f'<div class="tt-meta"><span class="badge">{_esc(v.get("category", ""))}</span><span class="badge-muted">{_esc(v.get("channel", ""))}</span>{long_badge}<span>{_esc(v.get("published_tw", ""))}</span><span>剩餘 {len(tr_unread_all)} 張</span></div>'
                 f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
                 f'<div class="tt-ch-hdr">{ch_lbl}</div>'
                 f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
@@ -4588,17 +5172,25 @@ def _tantan_fragment():
             if b1.button("✕ 左滑不想看", key="tt_btn_pass", use_container_width=True):
                 v["status"] = "passed"
                 v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
-                _sync_swipe_to_db("tracked", v["video_id"], "passed")
+                deferred.discard(v["video_id"])
+                _sync_swipe_bg("tracked", v["video_id"], "passed")
                 st.rerun(scope="fragment")
             if b2.button("⭐ 存入精華庫", key="tt_btn_fav", use_container_width=True):
                 v["status"], v["saved_fav"] = "liked", True
                 v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
-                _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=True)
+                deferred.discard(v["video_id"])
+                fav_rec = _make_fav_record(v, "tracked")
+                fav_ss = st.session_state.setdefault("tt_favorites", [])
+                if not any(x.get("video_id") == v["video_id"] for x in fav_ss):
+                    fav_ss.insert(0, fav_rec)
+                _sync_swipe_bg("tracked", v["video_id"], "liked", saved_fav=True, fav_record=fav_rec)
+                st.toast("⭐ 已存入跨裝置精華庫！")
                 st.rerun(scope="fragment")
             if b3.button("下一張 →", key="tt_btn_next", use_container_width=True):
                 v["status"], v["saved_fav"] = "liked", False
                 v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
-                _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=False)
+                deferred.discard(v["video_id"])
+                _sync_swipe_bg("tracked", v["video_id"], "liked", saved_fav=False)
                 st.rerun(scope="fragment")
 
             st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
@@ -4609,7 +5201,7 @@ def _tantan_fragment():
                 st.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
 
         with col_right:
-            _render_analysis_blocks(v, "tracked", f"tr_{v['video_id']}")
+            _render_analysis_blocks(v, "tracked", f"tr_{v['video_id']}", allow_skip_next=True)
 
     elif sub.startswith("🧭"):
         if not di_queue:
@@ -4617,31 +5209,32 @@ def _tantan_fragment():
             return
         v = di_queue[0]
         ch_lbl = "📑 章節時間軸" if bool(v.get("has_chapters")) else "📝 影片簡介摘要"
-        long_tag = "<span class='badge-hot'>🎙️ 長片 &gt;60分</span>" if v.get("summary_status") == "too_long" else "<span class='badge-muted'>收藏後整點自動濃縮</span>"
+        long_tag = "<span class='badge-hot'>🎙️ 長片 &gt;60分</span>" if v.get("summary_status") == "too_long" else "<span class='badge-muted'>可背景即時解析或收藏</span>"
 
-        _, mid, _ = st.columns([1.2, 5.6, 1.2])
-        with mid:
+        col_left, col_right = st.columns([3.8, 6.2], gap="large")
+        with col_left:
             st.markdown(
                 f'<div class="tt-card">'
                 f'<div class="tt-thumb-wrap"><img src="{_esc(v.get("thumbnail", ""))}" alt="thumb"><span class="tt-dur">{_esc(v.get("duration_str", ""))}</span></div>'
                 f'<div class="tt-card-body">'
-                f'<div class="tt-meta"><span class="badge-ir">{_esc(v.get("source_tag", "AI 探索"))}</span><span class="badge-muted">{_esc(v.get("channel", ""))}</span>{long_tag}<span>{_esc(v.get("published_tw", ""))}</span><span>剩餘 {len(di_queue)} 張</span></div>'
+                f'<div class="tt-meta"><span class="badge-ir">{_esc(v.get("source_tag", "AI 探索"))}</span><span class="badge-muted">{_esc(v.get("channel", ""))}</span>{long_tag}<span>{_esc(v.get("published_tw", ""))}</span><span>剩餘 {len(di_unread_all)} 張</span></div>'
                 f'<div class="tt-title">{_esc(v.get("title", ""))}</div>'
                 f'<div class="tt-ch-hdr">{ch_lbl}</div>'
                 f'<div class="tt-preview">{_esc(v.get("preview_text", ""))}</div>'
                 f'</div></div>',
                 unsafe_allow_html=True,
             )
-            st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
+            st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
             b1, b2 = st.columns(2)
             if b1.button("✕ 左滑不想看", key="tt_btn_pass", use_container_width=True):
                 now_str = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                cid = v.get("channel_id", "")
                 v["status"], v["swiped_at"] = "passed", now_str
+                deferred.discard(v["video_id"])
                 for kr in st.session_state.get("tt_keywords", []):
                     if kr.get("keyword") == v.get("source_keyword"):
                         kr["weight"] = round(max(0.0, float(kr.get("weight") or 5.0) - 3.0), 2)
                         kr["passes"] = int(kr.get("passes") or 0) + 1
-                cid = v.get("channel_id", "")
                 if cid:
                     bl_local = st.session_state.setdefault("tt_blacklist", [])
                     hit = next((b for b in bl_local if b.get("channel_id") == cid), None)
@@ -4654,7 +5247,7 @@ def _tantan_fragment():
                             "channel_id": cid, "channel_name": v.get("channel", ""),
                             "pass_count": 1, "is_blocked": False, "updated_at": now_str,
                         })
-                _sync_swipe_to_db(
+                _sync_swipe_bg(
                     "discovery", v["video_id"], "passed",
                     src_keyword=v.get("source_keyword", ""),
                     channel_id=cid,
@@ -4662,17 +5255,23 @@ def _tantan_fragment():
                 )
                 st.rerun(scope="fragment")
             if b2.button("⭐ 收入收藏夾", key="tt_btn_fav", use_container_width=True):
-                next_sum = "too_long" if v.get("summary_status") == "too_long" else "pending"
+                next_sum = "too_long" if v.get("summary_status") == "too_long" else ("ready" if _parse_ai_obj(v) else "pending")
                 v["status"], v["summary_status"] = "bookmarked", next_sum
                 v["swiped_at"] = datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
+                deferred.discard(v["video_id"])
+                fav_rec = _make_fav_record(v, "discovery")
+                fav_ss = st.session_state.setdefault("tt_favorites", [])
+                if not any(x.get("video_id") == v["video_id"] for x in fav_ss):
+                    fav_ss.insert(0, fav_rec)
                 for kr in st.session_state.get("tt_keywords", []):
                     if kr.get("keyword") == v.get("source_keyword"):
                         kr["weight"] = round(min(20.0, float(kr.get("weight") or 5.0) + 6.0), 2)
                         kr["likes"] = int(kr.get("likes") or 0) + 1
-                _sync_swipe_to_db(
+                _sync_swipe_bg(
                     "discovery", v["video_id"], "bookmarked",
-                    summary_status=next_sum, src_keyword=v.get("source_keyword", ""),
+                    summary_status=next_sum, fav_record=fav_rec, src_keyword=v.get("source_keyword", ""),
                 )
+                st.toast("⭐ 已收入跨裝置收藏夾！")
                 st.rerun(scope="fragment")
 
             st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
@@ -4682,61 +5281,46 @@ def _tantan_fragment():
             with u2:
                 st.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
 
+        with col_right:
+            _render_analysis_blocks(v, "discovery", f"di_{v['video_id']}", allow_skip_next=True)
+
     elif sub.startswith("⭐"):
+        f_top1, f_top2 = st.columns([5.2, 1.5], vertical_alignment="center")
+        f_top1.caption("收藏獨立保存於雲端 `tantan_db.json → favorites`（與黑名單相同架構），跨手機／電腦開啟自動同步。")
+        if f_top2.button("☁️ 重新讀取雲端收藏", key="tt_reload_favs_btn", use_container_width=True):
+            _reload_favorites_fresh_from_cloud()
+            st.rerun(scope="fragment")
+
+        fav_list = st.session_state.get("tt_favorites", [])
         if not fav_list:
             st.info("⭐ 收藏夾目前是空的，去「AI 探索」收入收藏夾或從「追蹤快滑」存入精華庫吧！")
             return
         for idx, v in enumerate(fav_list):
             st_code = v.get("summary_status", "pending")
-            status_badge = "✅ 論述已就緒" if st_code == "ready" else ("🎙️ 長片提示詞模式" if st_code == "too_long" else "⏳ 等待整點解析")
+            status_badge = "✅ 論述已就緒" if st_code == "ready" else ("🎙️ 長片提示詞模式" if st_code == "too_long" else "⏳ 等待解析")
             with st.expander(f"[{status_badge}] {v.get('channel', '')}｜{v.get('title', '')} ({v.get('duration_str', '')})", expanded=(idx == 0)):
-                st.caption(f"發布時間：{v.get('published_tw', '')} ｜ 來源：{v.get('category') or v.get('source_tag', '')}")
-                if st_code == "pending":
-                    c_now, c_cp, c_orig, c_rm = st.columns([1.3, 1.3, 1.1, 1])
-                    if c_now.button("⚡ 立即深度解析", key=f"now_{v['video_id']}_{idx}", use_container_width=True):
-                        with st.spinner("正在呼叫 Gemini 深度拆解影片論述…"):
-                            parsed = _analyze_now_in_app(v, v["_pool"])
-                            if parsed:
-                                v["summary_status"], v["ai_analysis"] = "ready", parsed
-                                for item in (tr_all if v["_pool"] == "tracked" else di_all):
-                                    if item.get("video_id") == v["video_id"]:
-                                        item["summary_status"], item["ai_analysis"] = "ready", parsed
-                                        break
-                                st.rerun(scope="fragment")
-                    with c_cp:
-                        _render_copy_prompt_button(v, label="📋 複製提示詞")
-                    c_orig.link_button("↗ YouTube 原片", v["url"], use_container_width=True)
-                    if c_rm.button("🗑️ 移出收藏夾", key=f"rmfav_{v['video_id']}_{idx}", use_container_width=True):
-                        if v["_pool"] == "tracked":
-                            for item in tr_all:
-                                if item.get("video_id") == v["video_id"]:
-                                    item["saved_fav"] = False
-                            _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=False)
-                        else:
-                            for item in di_all:
-                                if item.get("video_id") == v["video_id"]:
-                                    item["status"] = "archived"
-                            _sync_swipe_to_db("discovery", v["video_id"], "archived")
-                        st.rerun(scope="fragment")
-                else:
-                    _render_analysis_blocks(v, v["_pool"], f"fav_{v['video_id']}_{idx}")
-                    st.markdown("<div style='height:0.4rem'></div>", unsafe_allow_html=True)
-                    f1, f2, f3 = st.columns([1.4, 1.2, 1])
-                    with f1:
-                        _render_copy_prompt_button(v, label="📋 複製提示詞")
-                    f2.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
-                    if f3.button("🗑️ 移出收藏夾", key=f"rmfav_{v['video_id']}_{idx}", use_container_width=True):
-                        if v["_pool"] == "tracked":
-                            for item in tr_all:
-                                if item.get("video_id") == v["video_id"]:
-                                    item["saved_fav"] = False
-                            _sync_swipe_to_db("tracked", v["video_id"], "liked", saved_fav=False)
-                        else:
-                            for item in di_all:
-                                if item.get("video_id") == v["video_id"]:
-                                    item["status"] = "archived"
-                            _sync_swipe_to_db("discovery", v["video_id"], "archived")
-                        st.rerun(scope="fragment")
+                st.caption(f"收藏於：{v.get('saved_at') or v.get('published_tw', '')} ｜ 來源：{v.get('category') or v.get('source_tag', '')}")
+                _render_analysis_blocks(v, v.get("_pool", "tracked"), f"fav_{v['video_id']}_{idx}", allow_skip_next=False)
+                st.markdown("<div style='height:0.45rem'></div>", unsafe_allow_html=True)
+                f1, f2, f3 = st.columns([1.4, 1.2, 1])
+                with f1:
+                    _render_copy_prompt_button(v, label="📋 複製提示詞")
+                f2.link_button("↗ 開啟 YouTube 原片", v["url"], use_container_width=True)
+                if f3.button("🗑️ 移出收藏夾", key=f"rmfav_{v['video_id']}_{idx}", use_container_width=True):
+                    vid_rm = v["video_id"]
+                    pool_rm = v.get("_pool", "tracked")
+                    st.session_state["tt_favorites"] = [x for x in st.session_state.get("tt_favorites", []) if x.get("video_id") != vid_rm]
+                    if pool_rm == "tracked":
+                        for item in tr_all:
+                            if item.get("video_id") == vid_rm:
+                                item["saved_fav"] = False
+                        _sync_swipe_bg("tracked", vid_rm, "liked", saved_fav=False, remove_fav=True)
+                    else:
+                        for item in di_all:
+                            if item.get("video_id") == vid_rm:
+                                item["status"] = "archived"
+                        _sync_swipe_bg("discovery", vid_rm, "archived", remove_fav=True)
+                    st.rerun(scope="fragment")
 
     else:
         _render_admin_tab(tr_all, di_all)
@@ -4756,9 +5340,9 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   :root {
-    --bg: #090a0e; --card: #121318; --card2: #161820; --border: rgba(255,255,255,.09);
-    --gold: #e0b85c; --up: #ef4454; --dn: #22c55e; --short: #38bdf8;
-    --text: #f3f4f6; --muted: #8b93a3;
+    --bg: #151822; --card: #1e222f; --card2: #252a3a; --border: rgba(255,255,255,.13);
+    --gold: #f0c966; --up: #ff4d5a; --dn: #22c55e; --short: #38bdf8;
+    --text: #f3f4f6; --muted: #a6b0c3;
   }
 * { box-sizing: border-box; }
   body {
@@ -4786,7 +5370,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .pill-btn.active { background: var(--gold); color: #16111f; border-color: var(--gold); }
   .pill-btn.sm { padding: 3px 8px; font-size: .74rem; border-radius: 6px; }
   .inp {
-    background: #0e0f14; border: 1px solid rgba(255,255,255,.14); color: #fff; border-radius: 8px;
+    background: #181c27; border: 1px solid rgba(255,255,255,.18); color: #fff; border-radius: 8px;
     padding: 5px 9px; font-size: .84rem; font-weight: 700; outline: none;
   }
   .inp:focus { border-color: var(--gold); }
@@ -4801,7 +5385,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .hud-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
   @media (max-width: 1100px) { .hud-grid { grid-template-columns: repeat(3, 1fr); } }
   .hud-card {
-    background: #14161d; border: 1px solid rgba(255,255,255,.085);
+    background: #232836; border: 1px solid rgba(255,255,255,.13);
     border-radius: 12px; padding: 9px 12px; position: relative; overflow: hidden;
   }
   .hud-card::before { content: ""; position: absolute; left: 0; top: 0; width: 4px; height: 100%; background: var(--gold); }
@@ -4897,24 +5481,24 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   .grid-3 .pill-btn, .grid-alloc-btns .pill-btn, .grid-px-btns .pill-btn { width: 100%; justify-content: center; }
 
   .lev-quick-bar {
-    background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 10px;
+    background: #1a1e2a; border: 1px solid rgba(255,255,255,.12); border-radius: 10px;
     padding: 7px 9px; margin-bottom: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   }
   .lev-quick-bar .lbl { font-size: .75rem; font-weight: 800; color: var(--gold); white-space: nowrap; }
 
-  .maint-wrap { margin-top: 6px; background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 9px; padding: 8px 10px; }
+  .maint-wrap { margin-top: 6px; background: #1a1e2a; border: 1px solid rgba(255,255,255,.12); border-radius: 9px; padding: 8px 10px; }
   .maint-track { height: 9px; background: #222530; border-radius: 99px; overflow: hidden; margin-top: 5px; }
   .maint-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #22c55e, #84cc16); transition: width .25s ease; }
   .maint-fill.warn { background: linear-gradient(90deg, #f59e0b, #f97316); }
   .maint-fill.danger { background: linear-gradient(90deg, #dc2626, #ff4d5a); }
 
   .pending-box {
-    margin-top: 8px; background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 8px;
+    margin-top: 8px; background: #1a1e2a; border: 1px solid rgba(255,255,255,.12); border-radius: 8px;
     padding: 6px 9px; font-size: .76rem; max-height: 82px; overflow-y: auto;
   }
   .event-feed {
     margin-top: 8px; flex: 1; min-height: 120px; max-height: 175px; overflow-y: auto; font-size: .78rem; line-height: 1.5;
-    background: #0c0d12; border: 1px solid rgba(255,255,255,.07); border-radius: 8px; padding: 6px 10px; color: #d6d2e6;
+    background: #171a24; border: 1px solid rgba(255,255,255,.11); border-radius: 8px; padding: 6px 10px; color: #d6d2e6;
     font-variant-numeric: tabular-nums;
   }
 
@@ -4931,7 +5515,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
   }
   .kpi-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
   @media (max-width: 1050px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
-  .kpi-card { background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 8px 11px; }
+  .kpi-card { background: #1a1e2a; border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 8px 11px; }
   .kpi-lbl { font-size: .72rem; color: var(--muted); font-weight: 700; }
   .kpi-val { font-size: 1.2rem; font-weight: 900; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .kpi-sub { font-size: .71rem; color: #c7c1dc; margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -4948,7 +5532,7 @@ PRACTICE_GAME_HTML = r"""<!DOCTYPE html>
     color: #e6e2f5; pointer-events: none; text-shadow: 0 0 6px #000, 0 0 3px #000; font-variant-numeric: tabular-nums;
     max-width: calc(100% - 85px);
   }
-  .nav-tbl-wrap { margin-top: 12px; background: #0f1015; border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 10px 12px; }
+  .nav-tbl-wrap { margin-top: 12px; background: #1a1e2a; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 10px 12px; }
   tr.has-op td:first-child { border-left: 3px solid var(--gold); }
   tr.has-op { background: rgba(255, 200, 61, 0.04); }
   tr.has-cond-only td:first-child { border-left: 3px solid #a78bfa; }
