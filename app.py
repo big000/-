@@ -872,11 +872,19 @@ html,body,[data-testid="stAppViewContainer"]{font-size:16px}
 .tt-section{background:#120e1a;border:1px solid #3d3354;border-radius:12px;padding:14px 16px;margin-top:10px;line-height:1.72;font-size:1rem;color:#f1f5f9}
 .tt-section h4{margin:0 0 6px;color:#FFC83D;font-size:1.05rem;font-weight:800}
 .tt-one-liner{background:linear-gradient(90deg,rgba(255,200,61,.16),rgba(255,77,90,.12));border-left:4px solid #FFC83D;border-radius:10px;padding:12px 15px;font-size:1.08rem;font-weight:800;color:#fff;margin-top:10px;line-height:1.55}
-.st-key-tt_btn_pass button{background:#241e33!important;color:#cbd5e1!important;border:1.5px solid #4c3e6b!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
-.st-key-tt_btn_pass button:hover{border-color:#22c55e!important;color:#86efac!important}
-.st-key-tt_btn_like button{background:linear-gradient(135deg,#dc2626,#ff4d5a)!important;color:#fff!important;border:none!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
-.st-key-tt_btn_like button:hover{filter:brightness(1.12)}
-.st-key-tt_btn_fav button{background:linear-gradient(135deg,#d97706,#FFC83D)!important;color:#15111c!important;border:none!important;border-radius:12px!important;font-weight:900!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
+.st-key-tantan_card [data-testid="stButton"] button,.st-key-tantan_card [data-testid="stLinkButton"] a{background:#282138!important;color:#ffffff!important;border:1px solid #584b78!important;border-radius:10px!important;font-weight:800!important}
+.st-key-tantan_card [data-testid="stButton"] button p,.st-key-tantan_card [data-testid="stLinkButton"] a p{color:#ffffff!important;font-weight:800!important}
+.st-key-tantan_card [data-testid="stButton"] button:hover,.st-key-tantan_card [data-testid="stLinkButton"] a:hover{background:#352c4a!important;border-color:#FFC83D!important;color:#FFC83D!important}
+.st-key-tantan_card [data-testid="stButton"] button:hover p,.st-key-tantan_card [data-testid="stLinkButton"] a:hover p{color:#FFC83D!important}
+.st-key-tantan_card .st-key-tt_btn_pass button{background:#241e33!important;color:#cbd5e1!important;border:1.5px solid #4c3e6b!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
+.st-key-tantan_card .st-key-tt_btn_pass button p{color:#cbd5e1!important}
+.st-key-tantan_card .st-key-tt_btn_pass button:hover{border-color:#22c55e!important;color:#86efac!important}
+.st-key-tantan_card .st-key-tt_btn_pass button:hover p{color:#86efac!important}
+.st-key-tantan_card .st-key-tt_btn_like button{background:linear-gradient(135deg,#dc2626,#ff4d5a)!important;color:#fff!important;border:none!important;border-radius:12px!important;font-weight:800!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
+.st-key-tantan_card .st-key-tt_btn_like button p{color:#fff!important}
+.st-key-tantan_card .st-key-tt_btn_like button:hover{filter:brightness(1.12)}
+.st-key-tantan_card .st-key-tt_btn_fav button{background:linear-gradient(135deg,#d97706,#FFC83D)!important;color:#15111c!important;border:none!important;border-radius:12px!important;font-weight:900!important;font-size:1.05rem!important;padding:.65rem 1rem!important}
+.st-key-tantan_card .st-key-tt_btn_fav button p,.st-key-tantan_card .st-key-tt_btn_fav button:hover p{color:#15111c!important}
 </style>""", unsafe_allow_html=True)
 
 # ───────────────────────── 基礎資料與交易日曆模組 ─────────────────────────
@@ -3299,7 +3307,7 @@ def _gh_cfg():
     return token, repo
 
 
-def _gh_fetch_db(token: str, repo: str):
+def _gh_fetch_db_with_err(token: str, repo: str):
     url = f"https://api.github.com/repos/{repo}/contents/{GH_DB_PATH}"
     hdrs = {
         "Authorization": f"Bearer {token}",
@@ -3309,12 +3317,27 @@ def _gh_fetch_db(token: str, repo: str):
     try:
         r = requests.get(url, headers=hdrs, params={"ref": GH_DATA_BRANCH}, timeout=12)
         if r.status_code != 200:
-            return None, None
+            try:
+                api_msg = r.json().get("message", "")
+            except Exception:
+                api_msg = ""
+            if r.status_code == 401:
+                return None, None, f"HTTP 401（{api_msg}）：GITHUB_TOKEN 無效、過期或貼錯，請重新檢查 Streamlit Secrets。"
+            if r.status_code == 403:
+                return None, None, f"HTTP 403（{api_msg}）：GITHUB_TOKEN 權限不足，請確認已對 `{repo}` 開啟 Contents: Read and write。"
+            if r.status_code == 404:
+                return None, None, f"HTTP 404（{api_msg}）：在 `{repo}` 找不到 `{GH_DATA_BRANCH}` 分支或 `{GH_DB_PATH}`。請確認已建立 `.github/workflows/yt_auto.yml` 並至 GitHub Actions 手動執行一次排程。"
+            return None, None, f"HTTP {r.status_code}：{api_msg or 'GitHub API 回傳異常'}"
         payload = r.json()
         raw = base64.b64decode(payload["content"]).decode("utf-8")
-        return json.loads(raw), payload["sha"]
-    except Exception:
-        return None, None
+        return json.loads(raw), payload["sha"], ""
+    except Exception as e:
+        return None, None, f"連線異常：{e}"
+
+
+def _gh_fetch_db(token: str, repo: str):
+    db, sha, _ = _gh_fetch_db_with_err(token, repo)
+    return db, sha
 
 
 def _gh_mutate_db(mutator_fn, commit_msg: str) -> bool:
@@ -3618,10 +3641,13 @@ def _load_tantan_state(force_reload: bool = False):
         return True
     token, repo = _gh_cfg()
     if not token:
+        st.session_state["tt_last_err"] = "Streamlit Secrets 未讀到 `GITHUB_TOKEN`（請檢查 App Settings → Secrets 是否已貼上並按 Save）。"
         return False
-    db, _ = _gh_fetch_db(token, repo)
+    db, _, err = _gh_fetch_db_with_err(token, repo)
     if not db:
+        st.session_state["tt_last_err"] = err or "無法讀取雲端資料庫。"
         return False
+    st.session_state["tt_last_err"] = ""
     tr = sorted(db.get("tracked_feed", []), key=lambda x: int(x.get("published_ts") or 0), reverse=True)
     di = sorted(db.get("discovery_feed", []), key=lambda x: int(x.get("published_ts") or 0), reverse=True)
     st.session_state["tt_tracked"] = tr
@@ -3765,10 +3791,13 @@ def _tantan_fragment():
         st.rerun(scope="fragment")
 
     if not _load_tantan_state(force_reload=False):
+        err_detail = st.session_state.get("tt_last_err", "")
         st.warning(
-            "尚未連線至 `data` 分支資料庫。請確認：\n"
+            f"尚未連線至 `data` 分支資料庫。\n\n"
+            f"**🔍 實際錯誤診斷：** {err_detail}\n\n"
+            "請依序確認：\n"
             "1. Streamlit Secrets 已設定 `GITHUB_REPO = \"big000/-\"`、`GITHUB_TOKEN` 與 `GEMINI_API_KEY`。\n"
-            "2. 已新增 `.github/workflows/yt_auto.yml` 並至 GitHub Actions 手動觸發一次 **Auto YT Tantan & 0050 IR**。"
+            "2. 已新增 `.github/workflows/yt_auto.yml` 並至 GitHub Actions 手動觸發一次 **Auto YT Tantan & 0050 IR**（需亮綠勾才會自動建出 `data` 分支）。"
         )
         return
 
