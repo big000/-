@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-10 00:31:09",
+  "updated_at": "2026-12-10 00:31:14",
   "tracked_feed": [
     {
       "video_id": "7Fd2W-fts2k",
@@ -238,8 +238,8 @@
       "preview_text": "★最新盤勢資訊請點選連結 或撥打服務電話 : 0800-66-8085 在股票投資的世界裡 成功並非偶然 我獨創「金融開盤八法」 搭配觀測國際全球經濟 洞悉產業脈動 掌握精準投資時機 ▻讓我帶您創造勝利!◅ ----------------------------------------------------------------------------…",
       "summary_status": "none",
       "ai_analysis": null,
-      "status": "unread",
-      "swiped_at": ""
+      "status": "liked",
+      "swiped_at": "2026-12-10 00:31"
     },
     {
       "video_id": "iYavhubwHf0",
@@ -683,11 +683,12 @@
       "keyword": "台幣貶值 出口商 美元",
       "type": "dynamic",
       "axis": "動態趨勢",
-      "weight": 6.0,
+      "weight": 10.5,
       "likes": 0,
       "passes": 0,
       "last_decay_date": "2026-12-08",
-      "active": true
+      "active": true,
+      "reads": 1
     },
     {
       "keyword": "00631L 正2 槓桿策略",
