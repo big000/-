@@ -18,17 +18,30 @@ if "--worker" in sys.argv:
         EMA_DECAY, EMA_CAP, EMA_PRUNE, MAX_DYN_KW = 2.0 / 3.0, 20.0, 1.2, 15
 
         TRACKED_CHANNELS = [
+            # ── 總經資金 (7) ──
             {"name": "王伯達經濟觀點", "cat": "總經資金", "id": "UCPzy3l0-orGovZoN0fx5C_A"},
             {"name": "M觀點", "cat": "總經資金", "id": "UCT3uWFvKLVpRnEealmRwvrw"},
             {"name": "阮慕驊", "cat": "總經資金", "id": "UCZBRm-laN9nRac_Jlh1iLiw"},
             {"name": "游庭皓的財經皓角", "cat": "總經資金", "id": "https://www.youtube.com/@yutinghaofinance"},
+            {"name": "MacroMicro財經M平方", "cat": "總經資金", "id": "UC6LU7FUBvbFCh_cQasrHZ_Q"},
+            {"name": "財報狗", "cat": "總經資金", "id": "https://www.youtube.com/@statementdog_official"},
+            {"name": "群益期全球觀點", "cat": "總經資金", "id": "UCgUp3ld-5v5X5pEByLHdRlg"},
+            # ── 盤勢籌碼 (7) ──
             {"name": "老簡講股｜簡之隊", "cat": "盤勢籌碼", "id": "https://www.youtube.com/@%E7%B0%A1%E4%B9%8B%E9%9A%8A2025"},
             {"name": "辣個分析師-黎志建", "cat": "盤勢籌碼", "id": "UCkf2mVeZAK7JUwR9JzeVlkQ"},
             {"name": "統一投顧", "cat": "盤勢籌碼", "id": "UCsaU-82xFFTd1dZk8P53pAw"},
             {"name": "宏爺講股", "cat": "盤勢籌碼", "id": "https://www.youtube.com/@%E5%AE%8F%E7%88%BA%E8%AC%9B%E8%82%A1"},
+            {"name": "非凡股市現場", "cat": "盤勢籌碼", "id": "https://www.youtube.com/@ustvstockonline"},
+            {"name": "永豐金證券", "cat": "盤勢籌碼", "id": "UCqdf3aTRV9T2bIAoIvWYT0Q"},
+            {"name": "元大投顧財金頻道-理財最錢線", "cat": "盤勢籌碼", "id": "UCS1bMmw249R7R0wDjAmE6CA"},
+            # ── 策略心法 (7) ──
             {"name": "玩股網楚狂人", "cat": "策略心法", "id": "https://www.youtube.com/@MadchuYT"},
             {"name": "疾速飆風", "cat": "策略心法", "id": "https://www.youtube.com/@%E7%96%BE%E9%80%9F%E9%A3%86%E9%A2%A8"},
             {"name": "老王愛說笑", "cat": "策略心法", "id": "https://www.youtube.com/@oldwangstock"},
+            {"name": "Gooaye 股癌", "cat": "策略心法", "id": "https://www.youtube.com/@Gooaye"},
+            {"name": "權證小哥", "cat": "策略心法", "id": "https://www.youtube.com/@cng07151"},
+            {"name": "選擇權搖錢樹（獨孤求敗）", "cat": "策略心法", "id": "https://www.youtube.com/@optree168"},
+            {"name": "凱基證券樂活投資人", "cat": "策略心法", "id": "UCAb0OrzVjoc_3S97ng5lemg"},
         ]
 
         INITIAL_KEYWORDS = [
@@ -314,12 +327,15 @@ if "--worker" in sys.argv:
 }}"""
             schema = _ai_response_schema()
             candidates = [GEMINI_MODEL]
-            for m_cand in ("gemini-2.5-flash-lite", "gemini-flash-latest"):
+            for m_cand in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"):
                 if m_cand not in candidates:
                     candidates.append(m_cand)
-            for attempt_round in range(2):
+            dead_models = set()
+            for attempt_round in range(3):
                 shortest_wait = None
                 for m_name in candidates:
+                    if m_name in dead_models:
+                        continue
                     try:
                         resp = client.models.generate_content(
                             model=m_name,
@@ -352,7 +368,9 @@ if "--worker" in sys.argv:
                         continue
                     except Exception as e:
                         es = str(e)
+                        low_es = es.lower()
                         if "404" in es or "NOT_FOUND" in es:
+                            dead_models.add(m_name)
                             print(f"[Warn] Model {m_name} not found, trying fallback...")
                             continue
                         if "429" in es or "RESOURCE_EXHAUSTED" in es or "Quota exceeded" in es:
@@ -362,10 +380,16 @@ if "--worker" in sys.argv:
                                 shortest_wait = w_sec
                             print(f"[Warn] Model {m_name} 429 rate-limited, trying next model (retry in {w_sec:.0f}s)...")
                             continue
+                        if any(k in low_es for k in ("503", "unavailable", "high demand", "overloaded", "500", "504", "internal", "deadline_exceeded", "timed out", "timeout", "connection")):
+                            w_sec = 10.0 * (attempt_round + 1)
+                            if shortest_wait is None or w_sec < shortest_wait:
+                                shortest_wait = w_sec
+                            print(f"[Warn] Model {m_name} temporary overload/503, switching to fallback...")
+                            continue
                         print(f"[Warn] Gemini failed {url} ({m_name}): {e}")
                         return None
-                if shortest_wait is not None and attempt_round == 0:
-                    print(f"[Info] All models 429 cooling down, sleeping {shortest_wait:.1f}s before retry...")
+                if shortest_wait is not None and attempt_round < 2:
+                    print(f"[Info] All models busy/cooling down (round {attempt_round + 1}), sleeping {shortest_wait:.1f}s before retry...")
                     time.sleep(shortest_wait)
                 else:
                     break
@@ -474,7 +498,10 @@ if "--worker" in sys.argv:
             time.sleep(0.25)
 
         new_tr = []
+        MAX_NEW_AI_PER_RUN = 8
+        ai_calls_used = 0
         if cands:
+            cands.sort(key=lambda x: x["pub_utc"], reverse=True)
             dmap = yt_details([x["video_id"] for x in cands])
             for it in cands:
                 det = dmap.get(it["video_id"], {})
@@ -484,10 +511,13 @@ if "--worker" in sys.argv:
                 has_ch, prev = extract_preview(det.get("description") or it["rss_summary"])
                 if dur and dur > MAX_AI_DUR:
                     st_code, ai_obj = "too_long", None
-                else:
+                elif ai_calls_used < MAX_NEW_AI_PER_RUN:
                     ai_obj = gemini_analyze(it["url"], it["title"], prev)
                     st_code = "ready" if ai_obj else "pending"
+                    ai_calls_used += 1
                     time.sleep(2.5)
+                else:
+                    st_code, ai_obj = "pending", None
                 new_tr.append({
                     "video_id": it["video_id"], "channel_id": it["channel_id"], "channel": it["channel"],
                     "category": it["category"], "title": it["title"], "url": it["url"],
@@ -500,7 +530,7 @@ if "--worker" in sys.argv:
                 })
 
         retry_tr, fav_di = {}, {}
-        for v in [x for x in db_snap["tracked_feed"] if x.get("summary_status") == "pending" and x.get("status") != "passed"][:3]:
+        for v in [x for x in db_snap["tracked_feed"] if x.get("summary_status") == "pending" and x.get("status") != "passed"][:5]:
             res = gemini_analyze(v["url"], v["title"], v.get("preview_text", ""))
             if res:
                 retry_tr[v["video_id"]] = res
@@ -4538,11 +4568,22 @@ def _parse_retry_delay_sec(err_str: str) -> float:
     return 25.0
 
 
+def _is_transient_gemini_err(err_str: str) -> bool:
+    low = str(err_str or "").lower()
+    return any(k in low for k in (
+        "503", "unavailable", "high demand", "overloaded",
+        "500", "504", "internal", "deadline_exceeded",
+        "timed out", "timeout", "connection reset", "temporarily unavailable",
+    ))
+
+
 def _format_gemini_err_zh(err_str: str) -> str:
     s = str(err_str or "").strip()
     if "429" in s or "RESOURCE_EXHAUSTED" in s or "Quota exceeded" in s:
         sec = int(math.ceil(_parse_retry_delay_sec(s)))
         return f"免費版 API 每分鐘 Token 額度已滿（已自動切換備援模型與等待仍達上限），請等約 {sec} 秒後按「🔄 重試解析」。"
+    if _is_transient_gemini_err(s):
+        return "Google 模型伺服器目前處於高負載尖峰（已自動切換所有備援模型並重試仍擁塞），請稍候 15 秒後按「🔄 重試解析」。"
     if "API_KEY_INVALID" in s or "401" in s or "403" in s:
         return "GEMINI_API_KEY 無效或權限不足，請檢查 Streamlit Secrets。"
     if "404" in s or "NOT_FOUND" in s:
@@ -4562,8 +4603,8 @@ def _run_gemini_analysis_raw(
 ) -> tuple[dict | None, str]:
     """純 Python 背景執行用 Gemini 解析函式：
     - 強制 response_schema 結構化輸出 ＋ 多層 JSON 自動修復
-    - 遇 429 Free Tier 每分鐘 Token 上限時，自動記錄該模型冷卻時間並立即切換備援模型（各有獨立 250k TPM 額度）
-    - 若所有模型皆在冷卻，背景自動倒數等待 retryDelay 後重試，不直接噴紅字報錯
+    - 遇 429 免費額度滿載或 503 高負載擁塞（high demand）時，自動記錄該模型冷卻並立即切換備援模型池（共 5 組模型分攤）
+    - 若所有模型同時冷卻／擁塞，背景自動倒數等待後重試最多 3 輪，真的全失敗才跳精簡中文紅框
     """
     if _genai is None or _genai_types is None:
         return None, "尚未安裝 `google-genai` 套件，請先在 `requirements.txt` 加上 `google-genai` 後重新部署。"
@@ -4611,24 +4652,25 @@ def _run_gemini_analysis_raw(
 }}"""
     schema = _build_app_ai_schema()
     model_candidates = [primary_model]
-    for m_cand in ("gemini-2.5-flash-lite", "gemini-flash-latest"):
+    for m_cand in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"):
         if m_cand not in model_candidates:
             model_candidates.append(m_cand)
 
     last_err = ""
-    for attempt_round in range(2):
+    for attempt_round in range(3):
         now_ts = time.time()
         with mgr["lock"]:
             cd_map = dict(mgr.setdefault("model_cooldowns", {}))
 
         ready_models = [m for m in model_candidates if now_ts >= float(cd_map.get(m, 0.0))]
         if not ready_models:
-            # 所有模型都在 429 免費額度冷卻中 → 自動等待最早解鎖的那個模型，不直接報錯
+            # 所有模型都在 429 免費額度或 503 高負載冷卻中 → 自動等待最早解鎖的模型，不直接報錯
             earliest_m = min(model_candidates, key=lambda m: float(cd_map.get(m, 0.0)))
             wait_sec = max(1.0, float(cd_map.get(earliest_m, now_ts)) - now_ts)
-            if wait_sec <= 75.0 and attempt_round == 0:
+            if wait_sec <= 75.0 and attempt_round < 2:
+                reason_lbl = "伺服器高負載排隊中" if _is_transient_gemini_err(last_err) else "免費額度冷卻中"
                 if on_status:
-                    on_status(f"免費額度冷卻中，{int(math.ceil(wait_sec))}s 後自動重試")
+                    on_status(f"{reason_lbl}，{int(math.ceil(wait_sec))}s 後自動重試")
                 time.sleep(wait_sec)
                 ready_models = [earliest_m]
             else:
@@ -4663,7 +4705,15 @@ def _run_gemini_analysis_raw(
                     retry_s = _parse_retry_delay_sec(last_err)
                     with mgr["lock"]:
                         mgr["model_cooldowns"][m_name] = time.time() + retry_s
-                    # 立即切換下一個備援模型（各有獨立 250,000 TPM 額度）
+                    if on_status:
+                        on_status(f"{m_name} 額度滿載，自動切換備援模型")
+                    continue
+                if _is_transient_gemini_err(last_err):
+                    retry_s = 12.0 + 8.0 * attempt_round
+                    with mgr["lock"]:
+                        mgr["model_cooldowns"][m_name] = time.time() + retry_s
+                    if on_status:
+                        on_status(f"{m_name} 高負載擁塞，自動切換備援模型")
                     continue
                 return None, _format_gemini_err_zh(last_err)
 
@@ -5020,6 +5070,14 @@ def _load_tantan_state(force_reload: bool = False):
     if not force_reload and "tt_tracked" in st.session_state:
         _apply_completed_bg_jobs_to_session()
         return True
+    if force_reload:
+        mgr = _get_bg_manager()
+        t0 = time.time()
+        while time.time() - t0 < 2.0:
+            with mgr["lock"]:
+                if mgr["gh_pending"] == 0:
+                    break
+            time.sleep(0.15)
     token, repo = _gh_cfg()
     if not token:
         st.session_state["tt_last_err"] = "Streamlit Secrets 未讀到 `GITHUB_TOKEN`（請檢查 App Settings → Secrets 是否已貼上並按 Save）。"
@@ -5328,8 +5386,16 @@ def _tantan_fragment():
         )
     if h_r.button("🔄 同步最新片單", key="tt_reload_btn", use_container_width=True):
         st.session_state["tt_deferred_vids"] = set()
-        _load_tantan_state(force_reload=True)
-        st.rerun(scope="fragment")
+        with st.spinner("正在讀取 GitHub 雲端最新片單…"):
+            ok_sync = _load_tantan_state(force_reload=True)
+        if ok_sync:
+            upd_s = st.session_state.get("tt_updated_at", "") or "未知時間"
+            tr_u = sum(1 for v in st.session_state.get("tt_tracked", []) if v.get("status", "unread") == "unread")
+            di_u = sum(1 for v in st.session_state.get("tt_discovery", []) if v.get("status", "unread") == "unread")
+            st.toast(f"✅ 已同步雲端片單（更新於 {upd_s}｜追蹤待滑 {tr_u}・探索待滑 {di_u}）")
+            st.rerun(scope="fragment")
+        else:
+            st.error(f"❌ 同步失敗：{st.session_state.get('tt_last_err', '無法連線至雲端資料庫')}")
 
     # 切進「⭐ 收藏精選夾」時，直接向雲端獨立 favorites 表重新讀取（換裝置保證一致）
     prev_sub = st.session_state.get("tt_prev_sub", "")
