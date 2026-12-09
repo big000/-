@@ -2,25 +2,25 @@ name: Auto YT Tantan & 0050 IR
 
 on:
   schedule:
-    - cron: '0 0-15,23 * * *'
+    # 每小時整點執行（台灣 07:00=UTC 23、13:00=UTC 05、20:00=UTC 12 會自動跑探索池）
+    - cron: "0 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  run:
+  sync:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - run: pip install feedparser requests google-genai
-      - name: Run Worker inside app.py
+          python-version: "3.11"
+      - run: pip install requests feedparser google-genai
+      - name: Run worker
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FORCE_DISCOVERY: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
