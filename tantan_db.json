@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-10 00:30:53",
+  "updated_at": "2026-12-10 00:31:09",
   "tracked_feed": [
     {
       "video_id": "7Fd2W-fts2k",
@@ -324,8 +324,8 @@
       "preview_text": "【股市維他命】資料一把抓 永誠國際投顧 李蜀芳 證券分析師 蔡明翰 華信投顧 曾志翔 ●00:00:00 台股狂崩2077點 (李蜀芳×蔡明翰×曾志翔) 台股信心脆弱 摜破4條短中長均線!輝達首度延交季報 列明台灣重查出貨!川普喊價4千億 台積急澄清! ●00:17:29 誰不怕輝頭土臉 台股反彈之路遇雙\"線\"阱 短線先退,長線如何布局?不靠輝達也能發達 A…",
       "summary_status": "too_long",
       "ai_analysis": null,
-      "status": "unread",
-      "swiped_at": ""
+      "status": "liked",
+      "swiped_at": "2026-12-10 00:31"
     },
     {
       "video_id": "vn1rwGPnduY",
@@ -693,12 +693,12 @@
       "keyword": "00631L 正2 槓桿策略",
       "type": "dynamic",
       "axis": "動態趨勢",
-      "weight": 10.5,
+      "weight": 15.0,
       "likes": 0,
       "passes": 0,
       "last_decay_date": "2026-12-08",
       "active": true,
-      "reads": 1
+      "reads": 2
     },
     {
       "keyword": "台積電 CoWoS 先進封裝",
