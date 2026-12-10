@@ -157,12 +157,29 @@ if "--worker" in sys.argv:
         def resolve_cid(ident):
             if ident.startswith("UC") and len(ident) == 24:
                 return ident
+            # 1) 優先使用官方 YouTube Data API forHandle（不被海外機房同意頁擋掉）
+            m_h = re.search(r"/@([^/?#]+)", str(ident or ""))
+            if m_h and yt_key:
+                handle_str = urllib.parse.unquote(m_h.group(1)).strip()
+                try:
+                    r_api = requests.get(
+                        "https://www.googleapis.com/youtube/v3/channels",
+                        params={"part": "id", "forHandle": handle_str, "key": yt_key},
+                        timeout=10,
+                    ).json()
+                    items = r_api.get("items") or []
+                    if items and items[0].get("id", "").startswith("UC"):
+                        return items[0]["id"]
+                except Exception as e:
+                    print(f"[Warn] resolve_cid API failed for @{handle_str}: {e}")
+            # 2) 備援：HTML 抓取（附帶 CONSENT Cookie 繞過同意頁）
             try:
-                m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', requests.get(ident, headers=HEADERS, timeout=10).text)
+                resp_h = requests.get(ident, headers=HEADERS, cookies={"CONSENT": "YES+cb"}, timeout=10)
+                m = re.search(r'"channelId":"(UC[a-zA-Z0-9_-]{22})"', resp_h.text)
                 if m:
                     return m.group(1)
             except Exception as e:
-                print(f"[Warn] resolve_cid failed for {ident}: {e}")
+                print(f"[Warn] resolve_cid HTML failed for {ident}: {e}")
             return None
 
         def parse_dur(iso):
@@ -193,16 +210,31 @@ if "--worker" in sys.argv:
             if not vids or not yt_key:
                 return {}
             out = {}
-            for i in range(0, len(vids), 50):
+            uniq_vids = list(dict.fromkeys(vids))
+            for i in range(0, len(uniq_vids), 50):
                 try:
                     r = requests.get(
                         "https://www.googleapis.com/youtube/v3/videos",
-                        params={"part": "snippet,contentDetails", "id": ",".join(vids[i:i + 50]), "key": yt_key},
+                        params={
+                            "part": "snippet,contentDetails,status,liveStreamingDetails",
+                            "id": ",".join(uniq_vids[i:i + 50]),
+                            "key": yt_key,
+                        },
                         timeout=12,
                     ).json()
                     for it in r.get("items", []):
-                        vid, sn, cd = it["id"], it.get("snippet", {}), it.get("contentDetails", {})
+                        vid = it["id"]
+                        sn = it.get("snippet", {})
+                        cd = it.get("contentDetails", {})
+                        st_obj = it.get("status", {})
+                        lsd = it.get("liveStreamingDetails", {})
                         th = sn.get("thumbnails", {})
+                        live_bc = str(sn.get("liveBroadcastContent", "none") or "none").lower()
+                        # 只要有排程時間或實際開播時間、卻還沒結束，代表仍在預告／直播中
+                        has_live_active = bool(
+                            (lsd.get("scheduledStartTime") or lsd.get("actualStartTime"))
+                            and not lsd.get("actualEndTime")
+                        )
                         out[vid] = {
                             "channel_id": sn.get("channelId", ""),
                             "channel": sn.get("channelTitle", ""),
@@ -211,10 +243,31 @@ if "--worker" in sys.argv:
                             "thumbnail": th.get("maxres", {}).get("url") or th.get("high", {}).get("url") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
                             "duration_sec": parse_dur(cd.get("duration", "")),
                             "published_at": sn.get("publishedAt", ""),
+                            "live_broadcast": live_bc,
+                            "has_live_active": has_live_active,
+                            "privacy_status": str(st_obj.get("privacyStatus", "public") or "public").lower(),
+                            "upload_status": str(st_obj.get("uploadStatus", "processed") or "processed").lower(),
                         }
                 except Exception as e:
                     print(f"[Warn] yt_details failed: {e}")
             return out
+
+        def is_video_ready_for_feed(det):
+            """嚴格過濾未開播直播預告、直播中、會員／私人／非公開、尚未轉檔完成、片長未知或過短影片。"""
+            if not det:
+                return False, "missing_or_private"
+            if det.get("live_broadcast") in ("upcoming", "live") or det.get("has_live_active"):
+                return False, "upcoming_or_live"
+            if det.get("privacy_status") not in ("public", ""):
+                return False, "not_public"
+            if det.get("upload_status") not in ("processed", ""):
+                return False, "not_processed"
+            dur = int(det.get("duration_sec") or 0)
+            if dur <= 0:
+                return False, "unknown_duration"
+            if dur < MIN_DUR:
+                return False, "too_short"
+            return True, "ok"
 
         def yt_subs(cids):
             if not cids or not yt_key:
@@ -475,14 +528,47 @@ if "--worker" in sys.argv:
                 pass
             return out
 
-        # ── Step A: 每小時任務（追蹤清單 + 收藏補解析 + 30日法說會累積） ──
+        # ── Step A: 每小時任務（自動清理舊未開播片 + 追蹤清單 + 收藏補解析 + 30日法說會累積） ──
         db_snap, _ = load_db()
-        ex_vids = {v["video_id"] for v in db_snap["tracked_feed"]}
+
+        # A-0: 檢查資料庫裡既有「片長未知 (duration_sec <= 0)」的影片（例如先前誤收的直播預告）
+        #      若仍未開播／不可讀取 → 自動移除（等直播結束轉檔完再自然進池）；若已轉檔完成 → 自動補齊片長與大綱！
+        fav_vids_set = {x.get("video_id") for x in db_snap.get("favorites", []) if x.get("video_id")}
+        unknown_dur_vids = []
+        for lst in (db_snap["tracked_feed"], db_snap["discovery_feed"]):
+            for x in lst:
+                vid_x = x.get("video_id")
+                if vid_x and int(x.get("duration_sec") or 0) <= 0 and not x.get("ai_analysis"):
+                    unknown_dur_vids.append(vid_x)
+        healed_meta, drop_unready_vids = {}, set()
+        if unknown_dur_vids and yt_key:
+            chk_map = yt_details(unknown_dur_vids)
+            for vid_x in set(unknown_dur_vids):
+                det_x = chk_map.get(vid_x)
+                ok_x, reason_x = is_video_ready_for_feed(det_x)
+                if ok_x:
+                    dur_x = int(det_x["duration_sec"])
+                    has_ch_x, prev_x = extract_preview(det_x.get("description", ""))
+                    healed_meta[vid_x] = {
+                        "duration_sec": dur_x,
+                        "duration_str": fmt_dur(dur_x),
+                        "thumbnail": det_x.get("thumbnail") or f"https://i.ytimg.com/vi/{vid_x}/hqdefault.jpg",
+                        "has_chapters": has_ch_x,
+                        "preview_text": prev_x,
+                        "summary_status": "too_long" if dur_x > MAX_AI_DUR else "pending",
+                    }
+                elif vid_x not in fav_vids_set:
+                    drop_unready_vids.add(vid_x)
+            if healed_meta or drop_unready_vids:
+                print(f"[Clean] 既有無片長影片健檢：已轉檔復原 {len(healed_meta)} 部、移除未開播／不可讀 {len(drop_unready_vids)} 部")
+
+        ex_vids = {v["video_id"] for v in db_snap["tracked_feed"] if v.get("video_id") not in drop_unready_vids}
         cutoff, cands = datetime.now(timezone.utc) - timedelta(hours=72), []
         resolved_tracked_cids = set()
         for ch in TRACKED_CHANNELS:
             cid = resolve_cid(ch["id"])
             if not cid:
+                print(f"[Warn] 追蹤頻道無法解析 Channel ID：{ch['name']} ({ch['id']})")
                 continue
             resolved_tracked_cids.add(cid)
             for e in feedparser.parse(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}").entries:
@@ -499,18 +585,26 @@ if "--worker" in sys.argv:
                     "title": e.title, "url": f"https://www.youtube.com/watch?v={vid}",
                     "pub_utc": pub_utc, "rss_summary": getattr(e, "summary", ""),
                 })
-            time.sleep(0.25)
+            time.sleep(0.2)
 
         new_tr = []
+        skip_stats = {}
         MAX_NEW_AI_PER_RUN = 8
         ai_calls_used = 0
         if cands:
             cands.sort(key=lambda x: x["pub_utc"], reverse=True)
             dmap = yt_details([x["video_id"] for x in cands])
             for it in cands:
-                det = dmap.get(it["video_id"], {})
-                dur = det.get("duration_sec", 0)
+                det = dmap.get(it["video_id"])
+                if yt_key:
+                    ok_v, reason_v = is_video_ready_for_feed(det)
+                    if not ok_v:
+                        skip_stats[reason_v] = skip_stats.get(reason_v, 0) + 1
+                        continue
+                det = det or {}
+                dur = int(det.get("duration_sec") or 0)
                 if dur and dur < MIN_DUR:
+                    skip_stats["too_short"] = skip_stats.get("too_short", 0) + 1
                     continue
                 has_ch, prev = extract_preview(det.get("description") or it["rss_summary"])
                 if dur and dur > MAX_AI_DUR:
@@ -532,24 +626,39 @@ if "--worker" in sys.argv:
                     "preview_text": prev, "summary_status": st_code, "ai_analysis": ai_obj,
                     "status": "unread", "saved_fav": False, "swiped_at": "",
                 })
+        if skip_stats:
+            print(f"[Filter] 追蹤池已攔截略過不可解析／未開播影片：{skip_stats}")
 
         retry_tr, fav_di = {}, {}
-        for v in [x for x in db_snap["tracked_feed"] if x.get("summary_status") == "pending" and x.get("status") != "passed"][:5]:
+        retry_cands = []
+        for x in db_snap["tracked_feed"]:
+            vid_x = x.get("video_id")
+            if not vid_x or vid_x in drop_unready_vids or x.get("status") == "passed":
+                continue
+            cur_x = dict(x, **healed_meta[vid_x]) if vid_x in healed_meta else x
+            dur_x = int(cur_x.get("duration_sec") or 0)
+            if cur_x.get("summary_status") == "pending" and MIN_DUR <= dur_x <= MAX_AI_DUR:
+                retry_cands.append(cur_x)
+        for v in retry_cands[:5]:
             res = gemini_analyze(v["url"], v["title"], v.get("preview_text", ""))
             if res:
                 retry_tr[v["video_id"]] = res
             time.sleep(2.5)
+
         pending_fav_cands = []
         seen_pf = set()
         for src_list in (db_snap.get("favorites", []), db_snap["discovery_feed"]):
             for x in src_list:
                 vid_x = x.get("video_id")
-                if not vid_x or vid_x in seen_pf:
+                if not vid_x or vid_x in seen_pf or vid_x in drop_unready_vids:
                     continue
                 is_fav_pending = (src_list is db_snap.get("favorites", []) or x.get("status") == "bookmarked")
-                if is_fav_pending and x.get("summary_status") in ("pending", "none", None):
+                cur_x = dict(x, **healed_meta[vid_x]) if vid_x in healed_meta else x
+                if is_fav_pending and cur_x.get("summary_status") in ("pending", "none", None):
+                    if int(cur_x.get("duration_sec") or 0) <= 0:
+                        continue
                     seen_pf.add(vid_x)
-                    pending_fav_cands.append(x)
+                    pending_fav_cands.append(cur_x)
         for v in pending_fav_cands[:6]:
             if int(v.get("duration_sec") or 0) > MAX_AI_DUR:
                 fav_di[v["video_id"]] = ("too_long", None)
@@ -563,6 +672,14 @@ if "--worker" in sys.argv:
         c30_ts = int((datetime.now(TZ_TW) - timedelta(days=30)).timestamp())
 
         def _merge_hourly(db):
+            if drop_unready_vids:
+                db["tracked_feed"] = [v for v in db["tracked_feed"] if v.get("video_id") not in drop_unready_vids]
+                db["discovery_feed"] = [v for v in db["discovery_feed"] if v.get("video_id") not in drop_unready_vids]
+            for fk in ("tracked_feed", "discovery_feed", "favorites"):
+                for v in db.setdefault(fk, []):
+                    vid_v = v.get("video_id")
+                    if vid_v in healed_meta:
+                        v.update(healed_meta[vid_v])
             ev = {v["video_id"] for v in db["tracked_feed"]}
             for x in new_tr:
                 if x["video_id"] not in ev:
@@ -594,12 +711,20 @@ if "--worker" in sys.argv:
             kept.sort(key=lambda x: int(x["pub_ts"]), reverse=True)
             db["ir_archive_30d"] = kept[:200]
 
-        db_after = mutate_db(_merge_hourly, f"Hourly sync: +{len(new_tr)} tracked, +{len(fav_di)} favs")
-        print(f"[Hourly] 完成：新增追蹤 {len(new_tr)} 部、收藏解析 {len(fav_di)} 部、法說會檢查 {len(recent_ir)} 則")
+        db_after = mutate_db(_merge_hourly, f"Hourly sync: +{len(new_tr)} tracked, -{len(drop_unready_vids)} unready, +{len(fav_di)} favs")
+        print(f"[Hourly] 完成：成功解析頻道 {len(resolved_tracked_cids)}/{len(TRACKED_CHANNELS)}、新增追蹤 {len(new_tr)} 部、清理未開播 {len(drop_unready_vids)} 部、收藏解析 {len(fav_di)} 部、法說會檢查 {len(recent_ir)} 則")
 
         # ── Step B: AI 探索池（40/30/30 防同溫層）＋ 5 日活躍 EMA 詞庫進化 ──
         now_tw = datetime.now(TZ_TW)
-        if not yt_key or (os.getenv("FORCE_DISCOVERY") != "1" and now_tw.hour not in (7, 13, 20)):
+        now_epoch = int(time.time())
+        last_disc_ts = int(db_after.get("last_discovery_ts") or 0)
+        hours_since_disc = (now_epoch - last_disc_ts) / 3600.0 if last_disc_ts else 999.0
+        should_run_disc = (
+            os.getenv("FORCE_DISCOVERY") == "1"
+            or (now_tw.hour in (7, 13, 20) and hours_since_disc >= 2.0)
+            or hours_since_disc >= 6.0
+        )
+        if not yt_key or not should_run_disc:
             return
 
         new_evolved = []
@@ -698,7 +823,8 @@ if "--worker" in sys.argv:
         kw_cnt, ch_used, new_di = {}, set(), []
         for h in uniq:
             vid, cid, det = h["video_id"], h["channel_id"], vd.get(h["video_id"])
-            if not det or det["duration_sec"] < MIN_DUR or sm.get(cid, 0) < MIN_SUBS:
+            ok_d, _ = is_video_ready_for_feed(det)
+            if not ok_d or sm.get(cid, 0) < MIN_SUBS:
                 continue
             if cid in ch_used or kw_cnt.get(h["source_keyword"], 0) >= 2:
                 continue
@@ -724,6 +850,7 @@ if "--worker" in sys.argv:
 
         def _merge_disc(db):
             db["keywords"] = calc_kws(db["keywords"])
+            db["last_discovery_ts"] = int(time.time())
             ev = {v["video_id"] for v in db["discovery_feed"]} | {v["video_id"] for v in db["tracked_feed"]}
             for x in new_di:
                 if x["video_id"] not in ev:
@@ -5105,6 +5232,15 @@ def _bg_status_bar_polling():
     _render_bg_status_bar_body()
 
 
+def _is_unready_video(v: dict) -> bool:
+    """判斷影片是否為未開播直播預告、直播中或轉檔未完成（片長為 0 / 未知且尚無 AI 報告）。"""
+    if _parse_ai_obj(v):
+        return False
+    dur_sec = int(v.get("duration_sec") or 0)
+    dur_str = str(v.get("duration_str") or "").strip()
+    return dur_sec <= 0 or dur_str in ("", "未知")
+
+
 def _render_analysis_blocks(v: dict, pool: str, key_suffix: str, allow_skip_next: bool = False):
     if v.get("summary_status") == "too_long":
         _render_long_video_copy_bar(v)
@@ -5121,6 +5257,37 @@ def _render_analysis_blocks(v: dict, pool: str, key_suffix: str, allow_skip_next
     parsed = _parse_ai_obj(v)
 
     if not parsed:
+        if _is_unready_video(v) and not is_running:
+            st.markdown(
+                '<div class="tt-report-wrap">'
+                '<div class="tt-report-hdr"><div class="tt-report-title">📡 影片尚未就緒（片長未知）</div>'
+                '<span class="badge-hot">尚未開播／轉檔中</span></div>'
+                '<div style="color:#dcd8ea;font-size:1.06rem;line-height:1.78">'
+                '這支影片抓進來時<b>尚未取得有效片長</b>（通常為直播預約頁、正在直播中、尚未轉檔完成或會員限定），'
+                '直接送給 Gemini 解析會被 YouTube 回傳 <code>HTTP 403 PERMISSION_DENIED</code>。<br>'
+                '新版排程在下次整點會自動移除未開播預告，並於直播結束轉檔完成後重新補齊片長與報告。'
+                '</div></div>',
+                unsafe_allow_html=True,
+            )
+            st.markdown("<div style='height:0.6rem'></div>", unsafe_allow_html=True)
+            if allow_skip_next:
+                u_a, u_b = st.columns([1.45, 1])
+                if u_a.button("⏭️ 先略過，看下一支可解析影片 →", key=f"bg_go_unready_{key_suffix}", use_container_width=True):
+                    st.session_state.setdefault("tt_deferred_vids", set()).add(vid)
+                    st.rerun(scope="fragment")
+                if u_b.button("⚠️ 若已播完，強制嘗試解析", key=f"bg_force_{key_suffix}", use_container_width=True):
+                    _start_bg_analysis(v, pool)
+                    st.toast("⏳ 已送出背景解析，完成後會通知你。")
+                    st.rerun()
+            else:
+                if st.button("⚠️ 若已播完，強制嘗試解析", key=f"bg_force_{key_suffix}", use_container_width=True):
+                    _start_bg_analysis(v, pool)
+                    st.toast("⏳ 已送出背景解析，完成後會通知你。")
+                    st.rerun()
+            st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
+            with st.expander("▶ 頁內查看原片狀態", expanded=False):
+                st.video(v["url"])
+            return
         if is_running:
             st.markdown(
                 f'<div class="tt-report-wrap">'
@@ -5534,11 +5701,13 @@ def _tantan_fragment():
     fav_list = st.session_state.get("tt_favorites", [])
     deferred = st.session_state.setdefault("tt_deferred_vids", set())
 
-    # 追蹤快滑佇列：未讀且未暫放（若全部都暫放了，就自然回到暫放清單）
+    # 追蹤快滑佇列：未讀且未暫放；自動將片長正常的可看影片排在未開播（片長未知）之前，避免卡在第一張
     tr_unread_all = [v for v in tr_all if v.get("status", "unread") == "unread"]
-    tr_queue = [v for v in tr_unread_all if v.get("video_id") not in deferred] or tr_unread_all
+    tr_unread_sorted = sorted(tr_unread_all, key=lambda v: (1 if _is_unready_video(v) else 0, -int(v.get("published_ts") or 0)))
+    tr_queue = [v for v in tr_unread_sorted if v.get("video_id") not in deferred] or tr_unread_sorted
     di_unread_all = [v for v in di_all if v.get("status", "unread") == "unread"]
-    di_queue = [v for v in di_unread_all if v.get("video_id") not in deferred] or di_unread_all
+    di_unread_sorted = sorted(di_unread_all, key=lambda v: (1 if _is_unready_video(v) else 0, -int(v.get("published_ts") or 0)))
+    di_queue = [v for v in di_unread_sorted if v.get("video_id") not in deferred] or di_unread_sorted
 
     # 頂部子列：標題 + 模式切換 + 同步按鈕
     h_l, h_m, h_r = st.columns([1.8, 5.2, 1.5], vertical_alignment="center")
@@ -5606,7 +5775,9 @@ def _tantan_fragment():
         v = tr_queue[0]
         ch_lbl = "📑 章節時間軸" if bool(v.get("has_chapters")) else "📝 影片簡介摘要"
         st_code = v.get("summary_status", "pending")
-        if st_code == "too_long":
+        if _is_unready_video(v):
+            long_badge = "<span class='badge-hot'>📡 直播預告／片長未知</span>"
+        elif st_code == "too_long":
             long_badge = "<span class='badge-hot'>🎙️ 長片 &gt;60分</span>"
         elif st_code == "ready":
             long_badge = "<span class='badge-ir'>⚡ AI 報告就緒</span>"
