@@ -327,7 +327,7 @@ if "--worker" in sys.argv:
 }}"""
             schema = _ai_response_schema()
             candidates = [GEMINI_MODEL]
-            for m_cand in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"):
+            for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"):
                 if m_cand not in candidates:
                     candidates.append(m_cand)
             dead_models = set()
@@ -373,6 +373,10 @@ if "--worker" in sys.argv:
                             dead_models.add(m_name)
                             print(f"[Warn] Model {m_name} not found, trying fallback...")
                             continue
+                        if "ACCESS_TOKEN_TYPE_UNSUPPORTED" in es or ("401" in es and "API_KEY_INVALID" not in es):
+                            dead_models.add(m_name)
+                            print(f"[Warn] Model {m_name} auth/access unsupported ({es[:140]}), trying next model...")
+                            continue
                         if "429" in es or "RESOURCE_EXHAUSTED" in es or "Quota exceeded" in es:
                             m_d = re.search(r"retry(?:Delay['\"]?:\s*['\"]?| in )([0-9]+(?:\.[0-9]+)?)s", es, re.I)
                             w_sec = min(65.0, max(10.0, float(m_d.group(1)) + 1.5)) if m_d else 25.0
@@ -380,7 +384,7 @@ if "--worker" in sys.argv:
                                 shortest_wait = w_sec
                             print(f"[Warn] Model {m_name} 429 rate-limited, trying next model (retry in {w_sec:.0f}s)...")
                             continue
-                        if any(k in low_es for k in ("503", "unavailable", "high demand", "overloaded", "500", "504", "internal", "deadline_exceeded", "timed out", "timeout", "connection")):
+                        if ("403" not in es and "400" not in es and "401" not in es) and (any(k in es for k in ("503", "UNAVAILABLE", "500", "502", "504", "DEADLINE_EXCEEDED", "INTERNAL")) or any(k in low_es for k in ("high demand", "overloaded", "timed out", "timeout", "connection reset", "temporarily unavailable"))):
                             w_sec = 10.0 * (attempt_round + 1)
                             if shortest_wait is None or w_sec < shortest_wait:
                                 shortest_wait = w_sec
@@ -4569,30 +4573,147 @@ def _parse_retry_delay_sec(err_str: str) -> float:
 
 
 def _is_transient_gemini_err(err_str: str) -> bool:
-    low = str(err_str or "").lower()
+    s = str(err_str or "")
+    low = s.lower()
+    # 明確的 4xx 客戶端／權限錯誤不應被誤判為 503 伺服器暫時過載（例如 "YouTube video is unavailable"）
+    if re.search(r"(?:['\"]code['\"]\s*:\s*|\bHTTP\s*|^|\s)(400|401|403|404)\b", s):
+        return False
+    if any(k in s for k in ("503", "UNAVAILABLE", "500", "502", "504", "INTERNAL", "DEADLINE_EXCEEDED")):
+        return True
     return any(k in low for k in (
-        "503", "unavailable", "high demand", "overloaded",
-        "500", "504", "internal", "deadline_exceeded",
-        "timed out", "timeout", "connection reset", "temporarily unavailable",
+        "high demand", "overloaded", "timed out", "timeout",
+        "connection reset", "temporarily unavailable",
     ))
 
 
-def _format_gemini_err_zh(err_str: str) -> str:
+def _extract_gemini_err_parts(err_str: str) -> dict:
+    """從 google-genai 例外字串中精準抽取 HTTP code、status、reason 與原始 message。"""
     s = str(err_str or "").strip()
-    if "429" in s or "RESOURCE_EXHAUSTED" in s or "Quota exceeded" in s:
-        sec = int(math.ceil(_parse_retry_delay_sec(s)))
-        return f"免費版 API 每分鐘 Token 額度已滿（已自動切換備援模型與等待仍達上限），請等約 {sec} 秒後按「🔄 重試解析」。"
-    if _is_transient_gemini_err(s):
-        return "Google 模型伺服器目前處於高負載尖峰（已自動切換所有備援模型並重試仍擁塞），請稍候 15 秒後按「🔄 重試解析」。"
-    if "API_KEY_INVALID" in s or "401" in s or "403" in s:
-        return "GEMINI_API_KEY 無效或權限不足，請檢查 Streamlit Secrets。"
-    if "404" in s or "NOT_FOUND" in s:
-        return "指定的 Gemini 模型名稱不存在，請檢查 GEMINI_MODEL 設定。"
-    # 避免噴出整坨原始 JSON 字典
-    m_msg = re.search(r"'message':\s*'([^']+)'", s)
+    code = ""
+    m_code = re.search(r"(?:['\"]code['\"]\s*:\s*|\bHTTP\s*|^|\s)(400|401|403|404|429|500|502|503|504)\b", s)
+    if m_code:
+        code = m_code.group(1)
+
+    status = ""
+    m_st = re.search(r"['\"]status['\"]\s*:\s*['\"]([A-Z_]+)['\"]", s)
+    if m_st:
+        status = m_st.group(1)
+    else:
+        for cand_st in ("UNAUTHENTICATED", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED", "UNAVAILABLE", "NOT_FOUND", "INVALID_ARGUMENT", "DEADLINE_EXCEEDED", "INTERNAL"):
+            if cand_st in s:
+                status = cand_st
+                break
+
+    reason = ""
+    m_rs = re.search(r"['\"]reason['\"]\s*:\s*['\"]([A-Z0-9_]+)['\"]", s)
+    if m_rs:
+        reason = m_rs.group(1)
+    else:
+        for cand_rs in ("ACCESS_TOKEN_TYPE_UNSUPPORTED", "API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED"):
+            if cand_rs in s:
+                reason = cand_rs
+                break
+
+    msg = ""
+    m_msg = re.search(r"['\"]message['\"]\s*:\s*'((?:\\'|[^'])+)'", s)
+    if not m_msg:
+        m_msg = re.search(r'["\']message["\']\s*:\s*"((?:\\"|[^"])+)"', s)
     if m_msg:
-        return m_msg.group(1)[:180]
-    return s[:200] if s else "解析失敗"
+        msg = m_msg.group(1).replace("\\n", " ").replace("\\'", "'").replace('\\"', '"').strip()
+    else:
+        msg = re.sub(r"\s+", " ", s).strip()
+
+    return {
+        "code": code,
+        "status": status,
+        "reason": reason,
+        "message": msg[:260],
+        "raw": s,
+    }
+
+
+def _format_gemini_err_zh(err_str: str, model_name: str = "", attempt_logs: list | None = None) -> str:
+    """精準診斷錯誤類型，並一律保留 Google 原始錯誤碼與原始訊息，絕不掩蓋真因。"""
+    p = _extract_gemini_err_parts(err_str)
+    s = p["raw"]
+    low = s.lower()
+    code, status, reason, msg = p["code"], p["status"], p["reason"], p["message"]
+
+    tag_parts = []
+    if model_name:
+        tag_parts.append(model_name)
+    if code:
+        tag_parts.append(f"HTTP {code}")
+    if status:
+        tag_parts.append(status)
+    if reason and reason != status:
+        tag_parts.append(reason)
+    tag = f"[{' / '.join(tag_parts)}] " if tag_parts else ""
+
+    if reason == "ACCESS_TOKEN_TYPE_UNSUPPORTED" or "access_token_type_unsupported" in low:
+        diag = "金鑰驗證類型不被此模型／端點支援（AQ. 新版金鑰呼叫部分舊版 2.x 模型或未開通專案時會觸發此錯誤）"
+    elif reason == "API_KEY_SERVICE_BLOCKED" or "api_key_service_blocked" in low:
+        diag = "此 API Key 所屬專案尚未啟用 Generative Language API"
+    elif "leaked" in low or reason == "API_KEY_INVALID" or "api_key_invalid" in low or "api key not valid" in low:
+        diag = "GEMINI_API_KEY 無效或已被 Google 停用（請至 Google AI Studio 檢查或重發）"
+    elif reason in ("API_KEY_IP_ADDRESS_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED"):
+        diag = "GEMINI_API_KEY 設了 IP／網域限制，導致 Streamlit 雲端無法存取"
+    elif code == "429" or status == "RESOURCE_EXHAUSTED" or "quota exceeded" in low:
+        sec = int(math.ceil(_parse_retry_delay_sec(s)))
+        diag = f"免費版 API 速率或每分鐘 Token 額度已滿（建議等約 {sec} 秒後重試）"
+    elif _is_transient_gemini_err(s):
+        diag = "Google 模型伺服器目前高負載擁塞（已自動切換備援模型與重試仍忙碌）"
+    elif code == "403" or status == "PERMISSION_DENIED":
+        diag = "權限被拒（常見為該 YouTube 影片未轉檔完成／直播中／會員設限無法讀取，或該模型無權限）"
+    elif code == "401" or status == "UNAUTHENTICATED":
+        diag = "身分驗證失敗（請確認 Google 原始錯誤訊息與金鑰專案設定）"
+    elif code == "404" or status == "NOT_FOUND":
+        diag = "找不到指定模型或資源（模型名稱不存在或影片無法取得）"
+    elif code == "400" or status == "INVALID_ARGUMENT":
+        diag = "請求參數或影片連結無法解析（可能為無效影片、首播尚未開始或超出長度上限）"
+    else:
+        diag = "Gemini 解析發生錯誤"
+
+    detail = f"{tag}{diag}｜Google 原始訊息：{msg}" if msg else f"{tag}{diag}"
+    if attempt_logs and len(attempt_logs) > 1:
+        detail += f"（共嘗試 {len(attempt_logs)} 次，點下方展開完整除錯日誌）"
+    return detail
+
+
+def _test_gemini_api_diagnostics() -> list[dict]:
+    """用極短純文字請求（不讀 YouTube）逐一測試目前 GEMINI_API_KEY 對各候選模型的真實回應。"""
+    api_key = _get_secret("GEMINI_API_KEY", "")
+    primary_model = _get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    if _genai is None or _genai_types is None:
+        return [{"model": "-", "ok": False, "detail": "尚未安裝 google-genai 套件"}]
+    if not api_key:
+        return [{"model": "-", "ok": False, "detail": "Streamlit Secrets 未設定 GEMINI_API_KEY"}]
+
+    candidates = [primary_model]
+    for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"):
+        if m_cand not in candidates:
+            candidates.append(m_cand)
+
+    client = _genai.Client(api_key=api_key)
+    results = []
+    for m_name in candidates:
+        t0 = time.time()
+        try:
+            resp = client.models.generate_content(
+                model=m_name,
+                contents="請只回覆兩個英文字母：OK",
+                config=_genai_types.GenerateContentConfig(temperature=0.0, max_output_tokens=16),
+            )
+            ms = int((time.time() - t0) * 1000)
+            txt = (resp.text or "").strip().replace("\n", " ")[:40]
+            results.append({"model": m_name, "ok": True, "detail": f"連線正常（{ms}ms，回覆：{txt or '空'}）"})
+        except Exception as e:
+            p = _extract_gemini_err_parts(str(e))
+            code_s = f"HTTP {p['code']} " if p["code"] else ""
+            st_s = f"{p['status']} " if p["status"] else ""
+            rs_s = f"({p['reason']}) " if p["reason"] and p["reason"] != p["status"] else ""
+            results.append({"model": m_name, "ok": False, "detail": f"{code_s}{st_s}{rs_s}｜{p['message']}"})
+    return results
 
 
 def _run_gemini_analysis_raw(
@@ -4600,16 +4721,18 @@ def _run_gemini_analysis_raw(
     api_key: str,
     primary_model: str,
     on_status=None,
-) -> tuple[dict | None, str]:
+) -> tuple[dict | None, str, str]:
     """純 Python 背景執行用 Gemini 解析函式：
     - 強制 response_schema 結構化輸出 ＋ 多層 JSON 自動修復
-    - 遇 429 免費額度滿載或 503 高負載擁塞（high demand）時，自動記錄該模型冷卻並立即切換備援模型池（共 5 組模型分攤）
-    - 若所有模型同時冷卻／擁塞，背景自動倒數等待後重試最多 3 輪，真的全失敗才跳精簡中文紅框
+    - 遇 429 免費額度滿載、503 高負載擁塞或特定模型不支援（404 / ACCESS_TOKEN_TYPE_UNSUPPORTED）時，自動切換備援模型池
+    - 回傳 (parsed_dict, friendly_err_with_raw_msg, full_debug_trace)
     """
     if _genai is None or _genai_types is None:
-        return None, "尚未安裝 `google-genai` 套件，請先在 `requirements.txt` 加上 `google-genai` 後重新部署。"
+        msg = "尚未安裝 `google-genai` 套件，請先在 `requirements.txt` 加上 `google-genai` 後重新部署。"
+        return None, msg, msg
     if not api_key:
-        return None, "請先在 Streamlit Secrets 設定 `GEMINI_API_KEY`。"
+        msg = "請先在 Streamlit Secrets 設定 `GEMINI_API_KEY`。"
+        return None, msg, msg
 
     client = _genai.Client(api_key=api_key)
     mgr = _get_bg_manager()
@@ -4652,11 +4775,24 @@ def _run_gemini_analysis_raw(
 }}"""
     schema = _build_app_ai_schema()
     model_candidates = [primary_model]
-    for m_cand in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest"):
+    for m_cand in ("gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"):
         if m_cand not in model_candidates:
             model_candidates.append(m_cand)
 
+    key_prefix = f"{api_key[:4]}…(len={len(api_key)})" if len(api_key) >= 4 else "(too_short)"
+    attempt_logs = []
     last_err = ""
+    last_model = primary_model
+
+    def _build_debug_trace() -> str:
+        hdr = [
+            f"影片連結：{v.get('url', '')}",
+            f"片長：{v.get('duration_str', '未知')}（{v.get('duration_sec', 0)}s）",
+            f"金鑰前綴：{key_prefix} ｜ 候選模型：{', '.join(model_candidates)}",
+            "── 各模型嘗試紀錄 ──",
+        ]
+        return "\n".join(hdr + (attempt_logs or [f"無嘗試紀錄（last_err={last_err}）"]))
+
     for attempt_round in range(3):
         now_ts = time.time()
         with mgr["lock"]:
@@ -4664,7 +4800,7 @@ def _run_gemini_analysis_raw(
 
         ready_models = [m for m in model_candidates if now_ts >= float(cd_map.get(m, 0.0))]
         if not ready_models:
-            # 所有模型都在 429 免費額度或 503 高負載冷卻中 → 自動等待最早解鎖的模型，不直接報錯
+            # 所有模型都在冷卻中 → 若最快的在 75 秒內解鎖且仍有重試輪數則自動等待
             earliest_m = min(model_candidates, key=lambda m: float(cd_map.get(m, 0.0)))
             wait_sec = max(1.0, float(cd_map.get(earliest_m, now_ts)) - now_ts)
             if wait_sec <= 75.0 and attempt_round < 2:
@@ -4677,6 +4813,7 @@ def _run_gemini_analysis_raw(
                 break
 
         for m_name in ready_models:
+            last_model = m_name
             if on_status:
                 on_status(f"使用 {m_name} 解析中")
             try:
@@ -4697,9 +4834,23 @@ def _run_gemini_analysis_raw(
                 )
             except Exception as e_try:
                 last_err = str(e_try)
+                ep = _extract_gemini_err_parts(last_err)
+                attempt_logs.append(
+                    f"[第{attempt_round + 1}輪] {m_name} → HTTP {ep['code'] or '?'} {ep['status'] or ''} {ep['reason'] or ''} | {ep['message']}\n  RAW: {last_err[:600]}"
+                )
+                low_err = last_err.lower()
+                # 明確屬於金鑰本身失效／外洩／專案停用：不浪費時間重試其他模型，直接回報真因
+                if any(k in low_err for k in ("api_key_invalid", "api key not valid", "reported as leaked", "api_key_service_blocked", "api_key_ip_address_blocked", "api_key_http_referrer_blocked")):
+                    return None, _format_gemini_err_zh(last_err, m_name, attempt_logs), _build_debug_trace()
                 if "404" in last_err or "NOT_FOUND" in last_err:
                     with mgr["lock"]:
                         mgr["model_cooldowns"][m_name] = time.time() + 3600.0
+                    continue
+                if "ACCESS_TOKEN_TYPE_UNSUPPORTED" in last_err or ("401" in last_err and "API_KEY_INVALID" not in last_err):
+                    with mgr["lock"]:
+                        mgr["model_cooldowns"][m_name] = time.time() + 1800.0
+                    if on_status:
+                        on_status(f"{m_name} 不支援此金鑰類型，嘗試下一個模型")
                     continue
                 if "429" in last_err or "RESOURCE_EXHAUSTED" in last_err or "Quota exceeded" in last_err:
                     retry_s = _parse_retry_delay_sec(last_err)
@@ -4715,12 +4866,12 @@ def _run_gemini_analysis_raw(
                     if on_status:
                         on_status(f"{m_name} 高負載擁塞，自動切換備援模型")
                     continue
-                return None, _format_gemini_err_zh(last_err)
+                return None, _format_gemini_err_zh(last_err, m_name, attempt_logs), _build_debug_trace()
 
             raw_text = (resp.text or "").strip()
             parsed, perr = _safe_parse_ai_json(raw_text)
             if parsed and ("one_liner" in parsed or "core_arguments" in parsed):
-                return parsed, ""
+                return parsed, "", ""
 
             # 第二層自癒：若模型仍產生語法瑕疵，改用純文字極速修復一次（不重新讀影片，約 1 秒）
             if raw_text:
@@ -4741,14 +4892,17 @@ def _run_gemini_analysis_raw(
                     )
                     parsed2, perr2 = _safe_parse_ai_json(fix_resp.text or "")
                     if parsed2 and ("one_liner" in parsed2 or "core_arguments" in parsed2):
-                        return parsed2, ""
+                        return parsed2, "", ""
                     last_err = f"回傳 JSON 解析失敗：{perr2 or perr}"
+                    attempt_logs.append(f"[第{attempt_round + 1}輪] {m_name} → {last_err}")
                 except Exception as e_fix:
                     last_err = f"回傳 JSON 解析失敗：{perr}（自動修復失敗：{e_fix}）"
+                    attempt_logs.append(f"[第{attempt_round + 1}輪] {m_name} → {last_err}")
             else:
                 last_err = "Gemini 回傳空白內容"
+                attempt_logs.append(f"[第{attempt_round + 1}輪] {m_name} → {last_err}")
 
-    return None, _format_gemini_err_zh(last_err)
+    return None, _format_gemini_err_zh(last_err, last_model, attempt_logs), _build_debug_trace()
 
 
 def _start_bg_analysis(v: dict, pool: str) -> bool:
@@ -4773,6 +4927,7 @@ def _start_bg_analysis(v: dict, pool: str) -> bool:
             "pool": pool,
             "result": None,
             "error": "",
+            "raw_error": "",
             "started_at": time.time(),
             "finished_at": 0.0,
             "notified": False,
@@ -4786,7 +4941,7 @@ def _start_bg_analysis(v: dict, pool: str) -> bool:
                 job["status_note"] = note_txt
 
     def _worker():
-        parsed, err = _run_gemini_analysis_raw(v_copy, api_key, primary_model, on_status=_set_note)
+        parsed, err, raw_trace = _run_gemini_analysis_raw(v_copy, api_key, primary_model, on_status=_set_note)
         with mgr["lock"]:
             job = mgr["ai_jobs"].get(vid)
             if job:
@@ -4799,10 +4954,12 @@ def _start_bg_analysis(v: dict, pool: str) -> bool:
                     job["video"] = v_done
                     job["result"] = parsed
                     job["error"] = ""
+                    job["raw_error"] = ""
                 else:
                     job["status"] = "error"
                     job["status_note"] = ""
                     job["error"] = err or "解析失敗"
+                    job["raw_error"] = raw_trace or err or ""
                 job["finished_at"] = time.time()
                 job["notified"] = False
                 job["dismissed"] = False
@@ -4936,6 +5093,10 @@ def _render_bg_status_bar_body():
                 if vid in mgr["ai_jobs"]:
                     mgr["ai_jobs"][vid]["dismissed"] = True
             st.rerun()
+        raw_trace = str(j.get("raw_error") or "").strip()
+        if raw_trace:
+            with st.expander(f"🔍 查看完整除錯日誌（{j['video'].get('channel', '')}｜{vid}）", expanded=False):
+                st.code(raw_trace, language="text")
 
 
 @st.fragment(run_every=3)
@@ -5142,7 +5303,7 @@ def _render_admin_tab(tr_all: list, di_all: list):
     m[4].metric("活躍動態詞", f"{dyn_cnt} / 15", f"更新於 {upd_tail}", delta_color="off")
 
     st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
-    tc1, tc2 = st.columns([2.0, 5.0], vertical_alignment="center")
+    tc1, tc2, tc3 = st.columns([2.0, 2.2, 3.0], vertical_alignment="center")
     if tc1.button("🧪 測試跨裝置雲端寫入權限", key="tt_test_write_btn", use_container_width=True):
         with st.spinner("正在測試寫入 GitHub data 分支…"):
             ok_w, err_w = _gh_mutate_db_with_err(lambda _db: None, "Verify cross-device write permission")
@@ -5150,7 +5311,16 @@ def _render_admin_tab(tr_all: list, di_all: list):
             st.success("✅ 寫入測試通過！收藏表 (`favorites`) 與黑名單都會永久同步在 GitHub `data` 分支，換裝置直接讀取。")
         else:
             st.error(f"❌ 雲端寫入失敗：{err_w}")
-    tc2.caption("收藏已改為與黑名單相同的獨立 `favorites` 雲端資料表，點左側按鈕可驗證寫入權限。")
+    if tc2.button("🔬 測試 Gemini API 與模型可用性", key="tt_test_gemini_btn", use_container_width=True):
+        with st.spinner("正在以純文字逐一測試 5 個候選模型…"):
+            diag_rows = _test_gemini_api_diagnostics()
+        ok_cnt = sum(1 for r in diag_rows if r["ok"])
+        lines_out = [f"{'✅' if r['ok'] else '❌'} **{r['model']}**：{r['detail']}" for r in diag_rows]
+        if ok_cnt > 0:
+            st.success(f"Gemini API 診斷完成（{ok_cnt}/{len(diag_rows)} 個模型可用；若單支影片失敗則為該 YouTube 影片權限／轉檔問題）：\n\n" + "\n\n".join(lines_out))
+        else:
+            st.error(f"所有候選模型皆無法連線（0/{len(diag_rows)}），請依下方原始錯誤處理：\n\n" + "\n\n".join(lines_out))
+    tc3.caption("可一鍵區分是 GitHub 權限、Gemini 金鑰／模型問題，還是單支 YouTube 影片無法讀取。")
 
     with st.expander("🧠 5 日 EMA 關鍵字詞庫（直接在網頁增刪與調分）", expanded=True):
         st.caption("計分規則：⭐ 收藏 +6.0 ｜ ⏭️ 下一張（已吸收重點）+4.5 ｜ ✕ 不想看 -3.5。常駐詞 (`evergreen`) 永不淘汰；動態詞 (`dynamic`) 權重上限 20、跌破 1.2 自動淘汰。")
