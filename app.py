@@ -18,7 +18,7 @@ if "--worker" in sys.argv:
         EMA_DECAY, EMA_CAP, EMA_PRUNE, MAX_DYN_KW = 2.0 / 3.0, 20.0, 1.2, 15
 
         TRACKED_CHANNELS = [
-            # ── 總經資金 (7) ──
+            # ── 總經資金・華語 (11) ──
             {"name": "王伯達經濟觀點", "cat": "總經資金", "id": "UCPzy3l0-orGovZoN0fx5C_A"},
             {"name": "M觀點", "cat": "總經資金", "id": "UCT3uWFvKLVpRnEealmRwvrw"},
             {"name": "阮慕驊", "cat": "總經資金", "id": "UCZBRm-laN9nRac_Jlh1iLiw"},
@@ -26,6 +26,16 @@ if "--worker" in sys.argv:
             {"name": "MacroMicro財經M平方", "cat": "總經資金", "id": "UC6LU7FUBvbFCh_cQasrHZ_Q"},
             {"name": "財報狗", "cat": "總經資金", "id": "https://www.youtube.com/@statementdog_official"},
             {"name": "群益期全球觀點", "cat": "總經資金", "id": "UCgUp3ld-5v5X5pEByLHdRlg"},
+            {"name": "國泰世華銀行", "cat": "總經資金", "id": "UCnJ41_Tdf65EaM8-lfWg8Hg"},
+            {"name": "財訊", "cat": "總經資金", "id": "UCh2hilgoPIY-kiy1yFCc-xA"},
+            {"name": "美投講美股", "cat": "總經資金", "id": "https://www.youtube.com/@MeiTouJun"},
+            {"name": "天下雜誌 video", "cat": "總經資金", "id": "UCoS753iLrVE-1PZrsUak6Qg"},
+            # ── 國際總經 (5) ──
+            {"name": "Federal Reserve（美國聯準會）", "cat": "國際總經", "id": "UCAzhpt9DmG6PnHXjmJTvRGQ"},
+            {"name": "Financial Times", "cat": "國際總經", "id": "https://www.youtube.com/@FinancialTimes"},
+            {"name": "The Monetary Matters Network", "cat": "國際總經", "id": "UCeyqw1Ns_cnhSJh5XvXPWgw"},
+            {"name": "Goldman Sachs", "cat": "國際總經", "id": "UCyz6-taovlaOkPsPtK4KNEg"},
+            {"name": "Patrick Boyle", "cat": "國際總經", "id": "https://www.youtube.com/@PBoyle"},
             # ── 盤勢籌碼 (7) ──
             {"name": "老簡講股｜簡之隊", "cat": "盤勢籌碼", "id": "https://www.youtube.com/@%E7%B0%A1%E4%B9%8B%E9%9A%8A2025"},
             {"name": "辣個分析師-黎志建", "cat": "盤勢籌碼", "id": "UCkf2mVeZAK7JUwR9JzeVlkQ"},
