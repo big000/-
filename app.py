@@ -18,7 +18,7 @@ if "--worker" in sys.argv:
         EMA_DECAY, EMA_CAP, EMA_PRUNE, MAX_DYN_KW = 2.0 / 3.0, 20.0, 1.2, 15
 
         TRACKED_CHANNELS = [
-            # ── 總經資金・華語 (11) ──
+            # ── 總經資金・華語 (12) ──
             {"name": "王伯達經濟觀點", "cat": "總經資金", "id": "UCPzy3l0-orGovZoN0fx5C_A"},
             {"name": "M觀點", "cat": "總經資金", "id": "UCT3uWFvKLVpRnEealmRwvrw"},
             {"name": "阮慕驊", "cat": "總經資金", "id": "UCZBRm-laN9nRac_Jlh1iLiw"},
@@ -30,6 +30,7 @@ if "--worker" in sys.argv:
             {"name": "財訊", "cat": "總經資金", "id": "UCh2hilgoPIY-kiy1yFCc-xA"},
             {"name": "美投講美股", "cat": "總經資金", "id": "https://www.youtube.com/@MeiTouJun"},
             {"name": "天下雜誌 video", "cat": "總經資金", "id": "UCoS753iLrVE-1PZrsUak6Qg"},
+            {"name": "又上財經學院", "cat": "總經資金", "id": "UC3GeULpLgXi1TNDAv0nyN5Q"},
             # ── 國際總經 (5) ──
             {"name": "Federal Reserve（美國聯準會）", "cat": "國際總經", "id": "UCAzhpt9DmG6PnHXjmJTvRGQ"},
             {"name": "Financial Times", "cat": "國際總經", "id": "https://www.youtube.com/@FinancialTimes"},
