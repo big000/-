@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-24 09:03:04",
+  "updated_at": "2026-12-24 09:03:13",
   "tracked_feed": [
     {
       "video_id": "7Fd2W-fts2k",
@@ -22121,6 +22121,66 @@
       "ai_analysis": null,
       "status": "unread",
       "swiped_at": ""
+    },
+    {
+      "video_id": "vRFlcYzEbfA",
+      "channel_id": "UC_ObC9O0ZQ2FhW6u9_iFlZA",
+      "channel": "錢線百分百",
+      "source_tag": "EMA熱門詞 #台股",
+      "source_keyword": "台股 大盤 年線 均線",
+      "title": "【錢線百分百】20261223完整版(中集)《滿手股票先換誰? 揭\"保命換股術\"! 2027 CES展提前卡位 邊緣AI.機器人搶先看!》│非凡財經新聞│",
+      "url": "https://www.youtube.com/watch?v=vRFlcYzEbfA",
+      "thumbnail": "https://i.ytimg.com/vi/vRFlcYzEbfA/maxresdefault.jpg",
+      "duration_sec": 2913,
+      "duration_str": "48:33",
+      "published_tw": "12/23 23:00",
+      "published_ts": 1798038014,
+      "has_chapters": true,
+      "preview_text": "00:00 滿手股票先換誰? 揭\"保命換股術\"!\n21:07 2027 CES展提前卡位 邊緣AI.機器人搶先看!\n35:21 金銀齊挫.原油逆勢飆 2027避險劇本大翻盤?",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
+    },
+    {
+      "video_id": "_8n31V0TAnA",
+      "channel_id": "UCRRsTNLZRzQTuE-cfTPYWhg",
+      "channel": "FIFO Note",
+      "source_tag": "核心框架 #策略心法",
+      "source_keyword": "量化回測 趨勢交易 停損",
+      "title": "2344 華邦電 (完整版): 下跌近10%，主力部位調節中 (小白戰友篇)",
+      "url": "https://www.youtube.com/watch?v=_8n31V0TAnA",
+      "thumbnail": "https://i.ytimg.com/vi/_8n31V0TAnA/maxresdefault.jpg",
+      "duration_sec": 708,
+      "duration_str": "11:48",
+      "published_tw": "12/20 09:52",
+      "published_ts": 1797731562,
+      "has_chapters": true,
+      "preview_text": "00:00 今日戰報精華\n01:14 2344 華邦電 - 主力控盤筆記\n01:18 2344 華邦電 戰報速覽 (2026-12-19)\n02:28 📊 籌碼分佈結構儀表板\n02:44 核心結論：今日華邦電跌幅近10%，部位調整壓力升溫，短線觀望較佳\n03:48 1. 市場真相\n05:14 2. 劇本推演\n06:54 3. 主力庫存分佈與戰術總結\n08:35 4. 主力庫存分佈 (FIFO 成本解析)\n08:39 📊 主力庫存 (1-6名)\n08:53 📊 主力庫存 (7-12名)\n09:02 📊 主力庫存 (時間)\n09:12 📊 全股庫存分析\n09:27 5. 感性哲學：坎卦沉水\n10:52 分析中\n10:55 📊 籌碼與K線總結\n11:13 ⚠️ 小白戰友篇 研究聲明：\n11:28 分析中",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
+    },
+    {
+      "video_id": "t6AdyZm8rcs",
+      "channel_id": "UCP5AptGoy1pDQBg_gFXjNvg",
+      "channel": "現金流夢想天地 - 一掌四式投資法 ~",
+      "source_tag": "跨界探索 #美股",
+      "source_keyword": "美股 AI伺服器 財報",
+      "title": "美國加碼管制 AI 晶片，誰的訂單會受影響？從輝達看懂台股供應鏈｜英雄哥",
+      "url": "https://www.youtube.com/watch?v=t6AdyZm8rcs",
+      "thumbnail": "https://i.ytimg.com/vi/t6AdyZm8rcs/maxresdefault.jpg",
+      "duration_sec": 357,
+      "duration_str": "5:57",
+      "published_tw": "12/23 00:30",
+      "published_ts": 1797957055,
+      "has_chapters": true,
+      "preview_text": "00:00 美國晶片管制法案進度\n00:26 管誰能買、誰能用，以及製程設備\n01:50 輝達、AMD 的財測與出口許可\n02:57 應材、科磊的中國營收怎麼看\n03:55 台積電、日月光與 AI 伺服器廠各做什麼\n04:31 訂單不能出貨，誰能補上？\n05:23 回到個股，怎麼查自己的持股？",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
     }
   ],
   "blacklist": [],
@@ -22677,5 +22737,5 @@
       "saved_at": "2026-12-08 22:34"
     }
   ],
-  "last_discovery_ts": 1798036612
+  "last_discovery_ts": 1798074193
 }
