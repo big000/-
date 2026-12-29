@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-30 02:39:18",
+  "updated_at": "2026-12-30 02:39:25",
   "tracked_feed": [
     {
       "video_id": "7Fd2W-fts2k",
@@ -30982,6 +30982,86 @@
       "ai_analysis": null,
       "status": "unread",
       "swiped_at": ""
+    },
+    {
+      "video_id": "cGXjYHEfBrA",
+      "channel_id": "UCAg1jxXzYrVSfkJyeOH2gqg",
+      "channel": "瘋狂股市福利社Free Free Free!",
+      "source_tag": "EMA熱門詞 #00631L",
+      "source_keyword": "00631L 正2 槓桿策略",
+      "title": "【封關前必看】元月行情可期待？３關鍵告訴你！║林昌興、陳昆仁、楊惠宇║#台股 #解盤",
+      "url": "https://www.youtube.com/watch?v=cGXjYHEfBrA",
+      "thumbnail": "https://i.ytimg.com/vi/cGXjYHEfBrA/maxresdefault.jpg",
+      "duration_sec": 1309,
+      "duration_str": "21:49",
+      "published_tw": "12/29 19:59",
+      "published_ts": 1798545548,
+      "has_chapters": false,
+      "preview_text": "汪名孍(Mia) --------------------------------------------------- ☆國安基金進場.散戶退場 ☆國安基金銀彈大增 ☆散戶信心消失 ☆法人超越散戶成為台股主要力量 ☆台.美股散戶集體退場 ☆外資由賣轉買 ☆搶反彈用0050還是正2 ------------------------- 【熱門影片 推薦】 高股…",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
+    },
+    {
+      "video_id": "wto3QhthuLw",
+      "channel_id": "UC_ObC9O0ZQ2FhW6u9_iFlZA",
+      "channel": "錢線百分百",
+      "source_tag": "核心框架 #總經資金",
+      "source_keyword": "美債 聯準會 景氣循環",
+      "title": "《美銀喊:美股恐破底再漲!下半年降息有譜?》【錢線百分百】20261228-3│非凡財經新聞│",
+      "url": "https://www.youtube.com/watch?v=wto3QhthuLw",
+      "thumbnail": "https://i.ytimg.com/vi/wto3QhthuLw/maxresdefault.jpg",
+      "duration_sec": 646,
+      "duration_str": "10:46",
+      "published_tw": "12/28 23:30",
+      "published_ts": 1798471834,
+      "has_chapters": false,
+      "preview_text": "◎美銀喊:美股恐破底再漲!下半年降息有譜? 非凡新聞台、台視財經台【錢線百分百】週一～週五 晚間21點(首播) 晚間12點半(重播) #20261228錢線影片#李冠嶔#蔡正華#游庭皓#盧昱衡 ※更多必看經典影片 ●1228完整版(上)《真盛世?僅炒作? 人形機器人誰先賺爆?  複製2023大漲戲碼? 老AI落伍.新龍頭出列?》 ●1228完整版(中)《星艦…",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
+    },
+    {
+      "video_id": "6vv6Vumd1Ak",
+      "channel_id": "UCxhmFqqd28z04vjagnMpJpg",
+      "channel": "江國中分析師-摩爾證券投顧",
+      "source_tag": "核心框架 #盤勢籌碼",
+      "source_keyword": "台股 供應鏈 產業深度分析",
+      "title": "【反攻還有陷阱？】13週轉折來了？PCB、CPO全面噴出！真的落底了？",
+      "url": "https://www.youtube.com/watch?v=6vv6Vumd1Ak",
+      "thumbnail": "https://i.ytimg.com/vi/6vv6Vumd1Ak/maxresdefault.jpg",
+      "duration_sec": 1771,
+      "duration_str": "29:31",
+      "published_tw": "12/29 16:24",
+      "published_ts": 1798532661,
+      "has_chapters": true,
+      "preview_text": "00:00 開場：頭肩底右肩規劃驗證，兩天強彈1566點\n02:57 費半三大轉強訊號：MACD雙回零軸與週KD金叉\n06:56 台股第13週費氏轉折：歷史軌跡重演與34847底部確認\n09:05 右肩37263驗證與月線扣低：4天後翻揚關鍵\n12:52 籌碼面與OTC動向：內資回溫、靜待量能補齊\n14:40 PCB產業獨家利多：揖斐電產能滿載與漲價邊際效用\n19:22 CPO矽光子與機器人：國家隊加持與CES展題材\n22:33 散戶忽略的重大利多與結論：三大情境與換股策略",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
+    },
+    {
+      "video_id": "yns6rtK3qoM",
+      "channel_id": "UCQ6_yfhbIWP9Cy8Uk_VmYlA",
+      "channel": "股泰驛站 Simpletainvest",
+      "source_tag": "核心框架 #策略心法",
+      "source_keyword": "波段交易 心法 賺賠比",
+      "title": "EP.769：看法不變，近尾聲的2026操作不用太積極",
+      "url": "https://www.youtube.com/watch?v=yns6rtK3qoM",
+      "thumbnail": "https://i.ytimg.com/vi/yns6rtK3qoM/maxresdefault.jpg",
+      "duration_sec": 2389,
+      "duration_str": "39:49",
+      "published_tw": "12/28 07:08",
+      "published_ts": 1798412887,
+      "has_chapters": true,
+      "preview_text": "00:00 紅包行情操作原則：短線停利與長線心理準備\n05:00 年底最後三天關鍵：12 月預估月守防線與一月風險\n11:10 年度操作反思：戒除貪婪盲從與空頭格局解析\n17:00 限空令下的融券警訊與 2027 Q1 相對底預估\n19:30 新朋友入門導覽：公益分享會、起手式與 AI 實戰心法\n28:10 軌跡滅道、仙人指路與籌碼實戰工具解析\n32:30 投資自己的腦袋：2027 AI 主線與結語提醒",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
     }
   ],
   "blacklist": [],
@@ -31578,5 +31658,5 @@
       "saved_at": "2026-12-08 22:34"
     }
   ],
-  "last_discovery_ts": 1798539482
+  "last_discovery_ts": 1798569565
 }
