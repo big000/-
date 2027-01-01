@@ -1,5 +1,5 @@
 {
-  "updated_at": "2027-01-01 11:25:19",
+  "updated_at": "2027-01-01 11:25:26",
   "tracked_feed": [
     {
       "video_id": "7Fd2W-fts2k",
@@ -34850,6 +34850,86 @@
       "ai_analysis": null,
       "status": "unread",
       "swiped_at": ""
+    },
+    {
+      "video_id": "-Qsk31nnfDk",
+      "channel_id": "UC_ObC9O0ZQ2FhW6u9_iFlZA",
+      "channel": "錢線百分百",
+      "source_tag": "EMA熱門詞 #台幣貶值",
+      "source_keyword": "台幣貶值 出口商 美元",
+      "title": "《美元狂飆.台幣軟腳 黃金重摔誰遭殃?》【錢線百分百】20261231-10│非凡財經新聞│",
+      "url": "https://www.youtube.com/watch?v=-Qsk31nnfDk",
+      "thumbnail": "https://i.ytimg.com/vi/-Qsk31nnfDk/maxresdefault.jpg",
+      "duration_sec": 766,
+      "duration_str": "12:46",
+      "published_tw": "01/01 00:00",
+      "published_ts": 1798732817,
+      "has_chapters": false,
+      "preview_text": "◎美元狂飆.台幣軟腳 黃金重摔誰遭殃? 非凡新聞台、台視財經台【錢線百分百】週一～週五 晚間21點(首播) 晚間12點半(重播) #20261231錢線影片#賴建承#謝明哲#李其展#朱岳中 更多內容 敬請鎖定 【非凡新聞台】【非凡商業台】 錢線百分百粉絲團 非凡電視台粉絲團 非凡電視台YouTube頻道 非凡電視台官網 台灣大時代YouTube頻道",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
+    },
+    {
+      "video_id": "qRzvoKmkkCc",
+      "channel_id": "UCv496KjsTSTpJ4sGfHZ8_Qw",
+      "channel": "StayRich小資理財藍圖",
+      "source_tag": "EMA熱門詞 #台股",
+      "source_keyword": "台股 大盤 年線 均線",
+      "title": "2026行情總體檢 一紀律進出場 年賺315萬！羊年緩漲年 10大題材鎖股 台積電波段作3大價位 台達電現在賣殺在阿呆谷│Stay Rich│俞璘 ft. #朱家泓│20261231",
+      "url": "https://www.youtube.com/watch?v=qRzvoKmkkCc",
+      "thumbnail": "https://i.ytimg.com/vi/qRzvoKmkkCc/maxresdefault.jpg",
+      "duration_sec": 2112,
+      "duration_str": "35:12",
+      "published_tw": "12/31 19:00",
+      "published_ts": 1798714832,
+      "has_chapters": true,
+      "preview_text": "00:00 精彩花絮\n01:02 正片開始\n02:12 網友哀號\"從賺800萬到現在賠了快300萬\"、\"想等5萬點清倉 結果等到38K\"\n11:15 為什麼賺的錢留不住？停損停利點怎麼抓？\n13:34 2026行情總體檢 一朝進出場年賺315萬\n18:14 金羊年溫溫漲 朱家泓：手癢就做多頭股票\n22:42 大盤沒轉多前 台積電先在1960~2270作價差\n24:25 鴻海等季線解套 台達電現在砍就是阿呆谷\n27:00 2027搶先卡位 跌深績優股、高殖利率、AI題材\n33:11 俞璘總結",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
+    },
+    {
+      "video_id": "y4eHZ1Fwcyg",
+      "channel_id": "UCbrkgEC6Qz_NF0SXwck3l8w",
+      "channel": "陳柏宏分析師-摩爾證券投顧",
+      "source_tag": "核心框架 #盤勢籌碼",
+      "source_keyword": "台股 籌碼 外資期貨 盤勢",
+      "title": "【資安狂漲，能追?】中華資安股價翻倍，下一檔是它?加權正式黃金交叉了。 #財富密碼 陳柏宏分析師 2026.12.31",
+      "url": "https://www.youtube.com/watch?v=y4eHZ1Fwcyg",
+      "thumbnail": "https://i.ytimg.com/vi/y4eHZ1Fwcyg/maxresdefault.jpg",
+      "duration_sec": 2534,
+      "duration_str": "42:14",
+      "published_tw": "01/01 00:37",
+      "published_ts": 1798735031,
+      "has_chapters": false,
+      "preview_text": "#即時分享群 歡迎加入群組掌握最新資訊 @007rich --------------------------------------------------------------------------------------------------- #陳柏宏分析師#陳宏#老師#股票#套牢#明牌#操盤#賺錢#投資#融資#顧問#財富密碼#航海王#長榮#財…",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
+    },
+    {
+      "video_id": "aq4QlJic2vE",
+      "channel_id": "UCYIVkruUoN04UjV9pkBTswg",
+      "channel": "USTV 非凡電視",
+      "source_tag": "核心框架 #策略心法",
+      "source_keyword": "波段交易 心法 賺賠比",
+      "title": "【錢線百分百】20261230完整版(上集)《台股封關看我! 2026封神榜掀牌! 跨年度選股三方向? 熱錢新歡.題材.業績》│非凡財經新聞│",
+      "url": "https://www.youtube.com/watch?v=aq4QlJic2vE",
+      "thumbnail": "https://i.ytimg.com/vi/aq4QlJic2vE/maxresdefault.jpg",
+      "duration_sec": 2906,
+      "duration_str": "48:26",
+      "published_tw": "12/31 13:51",
+      "published_ts": 1798696273,
+      "has_chapters": true,
+      "preview_text": "00:00 ◎台股封關看我! 2026封神榜掀牌!\n19:44 ◎跨年度選股三方向? 熱錢新歡.題材.業績\n36:25 ◎2026 ETF人氣王! 買對vs.買錯差很大!",
+      "summary_status": "none",
+      "ai_analysis": null,
+      "status": "unread",
+      "swiped_at": ""
     }
   ],
   "blacklist": [],
@@ -35546,5 +35626,5 @@
       "saved_at": "2026-12-08 22:34"
     }
   ],
-  "last_discovery_ts": 1798736295
+  "last_discovery_ts": 1798773926
 }
